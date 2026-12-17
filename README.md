@@ -1,134 +1,135 @@
 <!--
-文档版本：2.1
-最后更新：2026-12-17
-说明：公开版 README 草稿。导出公开成品时放进包根目录，私有仓不装进安装包。
-2.1：版本号改为 37.1；搬到独立仓库 yitong-expj/context-rx（安装命令、skills.sh 徽章、手动安装改为克隆新仓库并去掉 .git）。
-1.7：版本号改为 36.9；加“只查规则”的 5 个 Agent（徽章、要先装什么、安装、用法）。
-1.6：版本号改为 36.8；徽章加 skills.sh 安装数。
-1.5：中文名改为“上下文体检”；版本号改为 36.7。
-1.4：标题下加 4 个徽章（版本、许可证、Python、支持的 Agent）。
-1.3：首屏加报告截图和一行安装命令；加“看它怎么工作”“验证安装”；问题一节改用实测例子。
+Version: 2.2
+Updated: 2026-12-17
+Note: English README draft for the public release (README.md, shown first on GitHub; it was README.en.md before 2.2). Goes into the package root on export; not part of the private install package.
+2.2: renamed to README.md so GitHub shows English first; version number changed to 37.2; the language link points to README.zh-CN.md.
+2.1: version number changed to 37.1; moved to its own repository yitong-expj/context-rx (install command, skills.sh badge, manual install clones the new repository and removes .git).
+1.6: version number changed to 36.9; added the 5 rules-only agents (badge, requirements, install, usage).
+1.5: version number changed to 36.8; added the skills.sh install badge.
+1.4: version number changed to 36.7.
+1.3: 4 badges under the title (version, license, Python, supported agents).
+1.2: report screenshot and one-line install at the top; added "See it work" and "Check the install"; the problem section now uses a measured example.
 -->
 
-# context-rx（上下文体检）
+# context-rx
 
-[![version](https://img.shields.io/badge/version-37.1-blue)](CHANGELOG.md) [![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) [![python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#要先装什么) [![works with Claude Code | Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-D97757)](#安装) [![rules check: AGY | Cursor | Grok | Kimi | Qoder](https://img.shields.io/badge/rules%20check-AGY%20%7C%20Cursor%20%7C%20Grok%20%7C%20Kimi%20%7C%20Qoder-8A8A8A)](#要先装什么) [![skills.sh](https://skills.sh/b/yitong-expj/context-rx)](https://skills.sh/yitong-expj/context-rx/context-rx)
+[![version](https://img.shields.io/badge/version-37.2-blue)](CHANGELOG.md) [![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) [![python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#requirements) [![works with Claude Code | Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-D97757)](#install) [![rules check: AGY | Cursor | Grok | Kimi | Qoder](https://img.shields.io/badge/rules%20check-AGY%20%7C%20Cursor%20%7C%20Grok%20%7C%20Kimi%20%7C%20Qoder-8A8A8A)](#requirements) [![skills.sh](https://skills.sh/b/yitong-expj/context-rx)](https://skills.sh/yitong-expj/context-rx/context-rx)
 
-[English](README.en.md)
+[中文](README.zh-CN.md)
 
-给 Claude Code、Codex 的上下文做体检：找出 AI 每次都要白读的内容，减掉它。
+A checkup for the context of Claude Code and Codex: it finds what the AI re-reads for nothing in every session, and cuts it.
 
-![体检报告首屏：体检分 52 分，属于“浪费”档；扣分来自开会话先读太多（−14 分）和会话太长（−34 分）](assets/report-zh.webp)
+![Top of a checkup report: score 52, Wasteful; points lost to too much at session start (−14) and sessions too long (−34)](assets/report-en.webp)
 
-<sub>作者一个真实项目的体检报告。项目名和路径已替换。</sub>
+<sub>A checkup report from one of the author's real projects. The project name and path are replaced.</sub>
 
 ```bash
 npx skills add yitong-expj/context-rx -g -a claude-code -a codex
 ```
 
-[安装](#安装) · [看它怎么工作](#看它怎么工作) · [实测效果](#实测效果) · [数据和隐私](#数据和隐私)
+[Install](#install) · [See it work](#see-it-work) · [Measured results](#measured-results) · [Data and privacy](#data-and-privacy)
 
-Rx 是处方符号。它的做法和看病一样：先体检，再开方；你同意后才动手，改之前先备份。
+Rx is the sign for a prescription. It works like a doctor: first a checkup, then a prescription. It changes nothing until you agree, and it backs up every file before it changes it.
 
-## 它解决什么问题
+## The problem
 
-每开一个新会话，你还没说话，AI 已经先读了一大包固定内容：系统说明、工具说明、规则文件（AGENTS.md、CLAUDE.md）、记忆（MEMORY.md）、技能和 MCP 清单。之后你每发一条消息，这包内容都要再读一遍。
+Each time you start a session, the AI reads a large fixed load before you type anything: the system prompt, tool descriptions, rule files (AGENTS.md, CLAUDE.md), memory (MEMORY.md), and the lists of skills and MCP servers. Then it reads that load again with every message you send.
 
-这包里用不上的部分，每条消息都在白花 token；规则越杂，AI 也越容易漏看真正要紧的那几条。
+Every part of that load you never use costs tokens on every message. And the more cluttered the rules are, the easier it is for the AI to miss the few rules that matter.
 
-举个例子：作者的一个项目，每条消息都要先读 49,208 token。体检发现其中约 17,000 是白读的：4 个 30 天没用过的内置工具、10 个只在别的项目用的技能、一份太长的记忆索引。改完后降到 32,257 token（⬇️ 34%），之后每条消息都少读这么多。
+An example: in one of the author's projects, every message first loaded 49,208 tokens. The checkup found about 17,000 of them were wasted: 4 built-in tools not used in 30 days, 10 skills used only in other projects, and a memory index that was too long. After the changes, the load dropped to 32,257 tokens (⬇️ 34%), and every message since reads that much less.
 
-## 它能做四件事
+## What it does
 
-| 做什么 | 什么时候用 | 怎么说 |
+| Task | When | What to say |
 |---|---|---|
-| 初始化 | 新项目还没有 AGENTS.md；或新装了一个 Agent | “初始化” |
-| 定期体检 | 项目用了一段时间，每隔几周查一次 | “体检” |
-| 复查 | 体检改完 7 天后 | “复查” |
-| 只看数据 | 只想看用量，不要方案 | “只看数据分析，从 11-20 到 12-06” |
+| Set up | A new project has no AGENTS.md, or you just installed an agent | "set up" |
+| Checkup | The project has been in use for a while; run it every few weeks | "checkup" |
+| Recheck | 7 days after you apply a checkup | "token checkup recheck" |
+| Usage data only | You want the numbers, not a plan | "usage data only, from 11-20 to 12-06" |
 
-体检会查：
+A checkup looks for:
 
-- 30 天里一次没用过的内置工具、MCP、技能；
-- 重复的规则、放错层级的规则（只管某个子目录的却写在根目录）；
-- MEMORY.md 超过上限、后半截 AI 根本读不到；
-- 工具搜索有没有开、缓存命中多少、会话是不是拖得太长。
+- built-in tools, MCP servers and skills not used once in 30 days;
+- duplicate rules, and rules at the wrong level (a rule for one subfolder written in the root file);
+- a MEMORY.md over its limit, so the AI never reads the end of it;
+- whether tool search is on, how many requests hit the cache, and whether sessions run too long.
 
-每次都出一份离线 HTML 报告。报告最上面是**体检分**（0–100）：每 100 个 token 里，有多少没超出基准值。分五档：95 分以上很省，80 以上还行，65 以上偏多，50 以上浪费，50 以下严重浪费。下面每项写现在多少、基准值多少、差多少，再列待做和预计能省多少。
+Every run writes an offline HTML report. At the top is a **score** (0–100): out of every 100 tokens, how many stay within the baseline. There are five tiers: 95 and up is Lean, 80 and up Fair, 65 and up Heavy, 50 and up Wasteful, below 50 Very wasteful. Below the score, each item shows the current value, the baseline and the gap, then the to-do list and the expected savings.
 
-## 看它怎么工作
+## See it work
 
-在 Claude Code 里输入：
+In Claude Code, type:
 
 ```text
-/context-rx 帮我体检一下，能省的省掉
+/context-rx give this project a checkup and cut what you can
 ```
 
-它先量 30 天的日志，写好离线报告（就是开头那张图），再在会话里回你结论和待做。下面是开头那个项目的真实回复，待做只摘了 5 项（共 14 项）：
+It reads 30 days of logs, writes the offline report (the image at the top), then replies with the result and the to-do list. This is the real reply for the project at the top, with 5 of its 14 to-dos:
 
-> **📌 老项目 · 体检分 52 🟠 浪费 · 严重 2 项 · 中等 1 项 · 待做 14 项 · 每次开会话先读 46,848 → 36,898 token（🟢 ⬇️ 21%）**
+> **📌 Existing project · score 52 🟠 Wasteful · 2 severe problems · 1 moderate problem · 14 to-dos · session start 46,848 → 36,898 tokens (🟢 ⬇️ 21%)**
 >
-> | # | 做什么 | 省多少 | 类型 |
+> | # | What | Saves | Type |
 > |---|---|---|---|
-> | 1 | 全局：停用 blender、Mureka 两个 MCP | 每次 1,500 | 自动执行（你定） |
-> | 4 | MEMORY.md 瘦身 | 每次 6,100 | 自动执行 |
-> | 5 | 停用 ReportFindings、ListAgents | 每次 1,250 | 自动执行 |
-> | 6 | 本项目关 gen-video、dataviz 等 5 个技能 | 每次 1,100 | 自动执行 |
-> | 12 | 一个任务开一个会话；换任务前先 /clear | — | 你来执行 |
+> | 1 | Global: turn off the blender and Mureka MCP servers | 1,500 per session | Agent does it (your call) |
+> | 4 | Slim down MEMORY.md | 6,100 per session | Agent does it |
+> | 5 | Turn off ReportFindings and ListAgents | 1,250 per session | Agent does it |
+> | 6 | Turn off 5 skills in this project, including gen-video and dataviz | 1,100 per session | Agent does it |
+> | 12 | Use one session per task; run /clear before switching tasks | — | You do it |
 >
-> 1. 回 **执行** 加编号，例如“执行 1”：我只改你点的项。改前备份，改完再出一份报告给你对比。
-> 2. 回 **全部执行**：我改 1、4、5、6、11、13、2、3、7、8、9、10。
+> 1. Reply **apply** plus numbers, for example "apply 1": I change only those items. I back up first and give you a new report to compare afterwards.
+> 2. Reply **apply all**: I change 1, 4, 5, 6, 11, 13, 2, 3, 7, 8, 9, 10.
 
-回复里的 ⬇️ 21% 只算改文件能省的部分；报告里的“少重读约 44%”还算上了第 12 项，也就是改用法省下的部分。
+The ⬇️ 21% in the reply counts only what file changes save. The "44% less" in the report also counts to-do 12, which saves by changing how you work.
 
-到这一步，它没改任何文件。接下来：
+At this point it has changed no files. Next:
 
-1. 你回“执行 1 4”（只改这几项）、“全部执行”或“明细 4”（先看第 4 项具体改哪几行）。
-2. 它备份后再改，给出撤销命令。
-3. 你新开一个会话随便说一句，回来说“开好了”。它实测改后的数字，出改后报告。
-4. 7 天后说“复查”，看效果有没有保持住。
+1. You reply "apply 1 4" (only these items), "apply all", or "details 4" (show exactly which lines item 4 changes).
+2. It backs up, makes the changes, and gives you the undo commands.
+3. You start a new session, say anything, then come back and say "done". It measures the new numbers and writes an after-report.
+4. After 7 days, say "token checkup recheck" to see whether the savings held.
 
-## 实测效果
+## Measured results
 
-| 项目 | 改了什么 | 每次开会话先读 |
+| Project | What changed | Loaded at session start |
 |---|---|---|
-| 真实项目 A | 停用 5 个没用过的工具和 2 个 MCP，MEMORY.md 瘦身 | 51,597 → 31,301 token（⬇️ 39%） |
-| 真实项目 B | 停用 4 个工具，本项目关 10 个只在别处用的技能，MEMORY.md 索引改短 | 49,208 → 32,257 token（⬇️ 34%） |
+| Real project A | Turned off 5 unused tools and 2 MCP servers; slimmed MEMORY.md | 51,597 → 31,301 tokens (⬇️ 39%) |
+| Real project B | Turned off 4 tools; turned off 10 skills used only in other projects; shortened the MEMORY.md index | 49,208 → 32,257 tokens (⬇️ 34%) |
 
-数字都来自改前、改后新开会话的日志，不是估算。只有作者自己的两个项目，你的项目省多少要看它现在有多少“白读”的内容。
+These numbers come from the logs of new sessions before and after the change. They are not estimates. They come from two of the author's own projects only. What you save depends on how much unused load your project carries now.
 
-请先看清这几点：
+Please note:
 
-- **有一部分减不掉。** Claude Code 什么都不配，每次也要先读约 18,000 token。它能减的只是你自己加上去的部分。
-- **体检本身也花 token。** 项目常驻内容本来就少时，可能不划算。
-- **它不是“离了它 AI 就做不到”。** 作者做过对照：只对 AI 说一句“帮我省 token”，结果和用它差不多，它反而多花了 token。它的价值是做法稳定（例如不会漏开工具搜索、读没读到以日志为准）、有报告、能撤销、能复查。
-- **扣分大多来自会话太长。** 作者 5 个项目的体检分在 51–68 之间，扣分约七成来自会话太长。这部分改文件改不了，要改用法：一个任务开一个会话。
+- **Some of the load cannot be cut.** Claude Code with no setup at all still loads about 18,000 tokens per session. context-rx can only cut what you added.
+- **The checkup itself costs tokens.** If your project already loads little, it may not pay off.
+- **The AI can do this without it.** The author ran a comparison: telling the AI "help me save tokens" gave about the same result, and context-rx used more tokens. Its value is a consistent method (for example, it always checks tool search, and it trusts the logs, not guesses), a report, undo, and a recheck.
+- **Most lost points come from long sessions.** The author's 5 projects scored 51–68, and about 70% of the lost points came from long sessions. Editing files cannot fix that; changing habits can: use one session per task.
 
-## 要先装什么
+## Requirements
 
-- Claude Code 或 Codex：能量 token，出报告。
-- AGY（Antigravity）、Cursor、Grok Build、Kimi Code、Qoder 也能用，但只查规则文件、技能和 MCP，不量 30 天用量，不出报告。AGY 和 Cursor 能量出每次开会话先读多少。Grok Build、Kimi Code、Qoder 作者还没实测过。
-- Python 3.8 或更高版本。两个脚本只用 Python 自带的库，不用另外装包。3.8、3.9、3.14 实测可用。
-- 系统：只在 macOS 上测过。Linux、Windows 没测；`--open` 自动打开报告只支持 macOS，其他系统要自己打开报告文件。
+- Claude Code or Codex: measures tokens and writes the report.
+- AGY (Antigravity), Cursor, Grok Build, Kimi Code and Qoder also work, but only check rule files, skills and MCP. They give no 30-day usage and no report. AGY and Cursor can measure how much a new session reads first. The author has not tested Grok Build, Kimi Code or Qoder yet.
+- Python 3.8 or later. Both scripts use only the standard library; nothing else to install. Tested on 3.8, 3.9 and 3.14.
+- OS: tested on macOS only. Linux and Windows are not tested. `--open` (open the report automatically) works on macOS only; on other systems, open the report file yourself.
 
-没有 Python 时，它不会手算数字，会告诉你怎么装，再问要不要先只查规则文件。
+Without Python, it does not calculate numbers by hand. It tells you how to install Python, then asks whether to check the rule files only.
 
-## 安装
+## Install
 
-用 [skills](https://github.com/vercel-labs/skills) 命令行一次装到 Claude Code 和 Codex（要 Node.js 22.20 或更高版本）：
+Install it for Claude Code and Codex with the [skills](https://github.com/vercel-labs/skills) CLI (needs Node.js 22.20 or later):
 
 ```bash
 npx skills add yitong-expj/context-rx -g -a claude-code -a codex
 ```
 
-不用 Node 时，手动把整个 `context-rx` 目录放到技能目录里：
+Without Node, copy the whole `context-rx` folder into a skills folder:
 
-| Agent | 用户级（所有项目都能用） | 只在某个项目里用 |
+| Agent | For all projects | For one project |
 |---|---|---|
-| Claude Code | `~/.claude/skills/context-rx/` | `<项目>/.claude/skills/context-rx/` |
-| Codex | `~/.agents/skills/context-rx/` | `<项目>/.agents/skills/context-rx/` |
+| Claude Code | `~/.claude/skills/context-rx/` | `<project>/.claude/skills/context-rx/` |
+| Codex | `~/.agents/skills/context-rx/` | `<project>/.agents/skills/context-rx/` |
 
-例如：
+For example:
 
 ```bash
 git clone --depth 1 https://github.com/yitong-expj/context-rx.git
@@ -137,81 +138,81 @@ mkdir -p ~/.claude/skills
 cp -R context-rx ~/.claude/skills/context-rx
 ```
 
-装到 Codex 的那份（`~/.agents/skills/`），AGY、Cursor、Grok Build、Kimi Code 也读得到。Qoder 要另装：命令末尾加 `-a qoder`，或手动放到 `~/.qoder/skills/context-rx/`。
+AGY, Cursor, Grok Build and Kimi Code also read the Codex copy (`~/.agents/skills/`). Qoder needs its own copy: add `-a qoder` to the command, or put it in `~/.qoder/skills/context-rx/` by hand.
 
-装好后新开一个会话。
+Then start a new session.
 
-### 验证安装
+### Check the install
 
-1. 在终端运行下面这条命令。装到哪个 Agent，就会打出那一行版本号，例如 `version: "37.1"`：
+1. Run this command in a terminal. It prints one version line for each agent you installed it for, for example `version: "37.2"`:
 
    ```bash
    grep -H 'version:' ~/.claude/skills/context-rx/SKILL.md ~/.agents/skills/context-rx/SKILL.md
    ```
 
-2. 在 Claude Code 里新开一个会话，输入 `/`。补全列表里能看到 `context-rx`，就说明它读到了。
+2. In Claude Code, start a new session and type `/`. If `context-rx` is in the list, Claude Code has found it.
 
-## 用法
+## Usage
 
-它只能手动调用，AI 不会自己触发它。
+You must call it by name. The AI does not start it by itself.
 
-- Claude Code：`/context-rx 帮我体检一下，能省的省掉`
-- Codex：`$context-rx 这个项目还没有 AGENTS.md，帮我初始化一份`
-- Cursor：`/context-rx 帮我体检一下规则`
+- Claude Code: `/context-rx give this project a checkup and cut what you can`
+- Codex: `$context-rx this project has no AGENTS.md yet, set one up`
+- Cursor: `/context-rx check my rules`
 
-体检之后怎么改、怎么复查，见[看它怎么工作](#看它怎么工作)。
+For what happens after the checkup (apply, undo, recheck), see [See it work](#see-it-work).
 
-## 语言
+## Language
 
-回复和报告有中文、英文两套。它按这个顺序定用哪种：
+Replies and reports come in English or Chinese. It picks the language in this order:
 
-1. 你的指令里写明的回复语言（会话里说的、全局或项目规则里写的，或 Claude Code 的 `language` 设置）；
-2. 你这句话用的语言；
-3. 只输入 `/context-rx`、没写别的话时，用系统语言。
+1. the reply language set in your own instructions (said in the chat, written in your global or project rules, or the Claude Code `language` setting);
+2. the language of your message;
+3. if you type only `/context-rx` and nothing else, your system language.
 
-用别的语言问，它用那种语言回复，报告用英文。语言不对时，直接说“用中文”或“in English”。
+If you write in another language, it replies in that language and writes the report in English. If the language is wrong, just say "in English".
 
-## 它会改什么，不会改什么
+## What it changes, and what it does not
 
-只改你同意的项。可能改到：项目的 AGENTS.md、CLAUDE.md，Claude Code 的 MEMORY.md，Claude Code 和 Codex 的设置文件（停用工具、MCP、技能，开工具搜索）。
+It changes only the items you agree to. It may change: the project's AGENTS.md and CLAUDE.md, Claude Code's MEMORY.md, and the settings files of Claude Code and Codex (to turn off tools, MCP servers or skills, or to turn on tool search).
 
-它不会：
+It does not:
 
-- 删除任何文件；
-- 做 Git 提交或推送；
-- 替你决定会影响别的项目的事（例如全局停用一个技能），这类项一律标“你定”。
+- delete any file;
+- make Git commits or pushes;
+- decide for you anything that affects other projects (for example, turning off a skill everywhere). Such items are always marked "your call".
 
-## 和 context-xray 有什么不同
+## How it differs from context-xray
 
-[context-xray](https://github.com/BuilderIO/agent-native) 也分析 AI 的上下文花在哪，也打 0–100 分。作者读过它的源码，没有运行过。两者的主要区别：
+[context-xray](https://github.com/BuilderIO/agent-native) also shows where an AI's context goes, and also gives a 0–100 score. The author has read its source code but has not run it. The main differences:
 
 | | context-rx | context-xray |
 |---|---|---|
-| 看什么 | 每次开会话先读的固定内容，加上会话用量 | 会话里上下文花在哪 |
-| 给什么 | 具体改哪个文件、哪几行，你同意后它来改 | 提示词和用法上的建议 |
-| 改文件 | 改，先备份、给撤销命令，7 天后复查 | 不改你的规则和配置 |
-| 运行环境 | Python 3.8+ | Node.js |
+| Looks at | The fixed load at session start, plus session usage | Where context goes inside sessions |
+| Gives you | Which file and which lines to change; it makes the change after you agree | Tips on prompts and habits |
+| Changes files | Yes: backs up first, gives undo commands, rechecks after 7 days | Does not change your rules or settings |
+| Runs on | Python 3.8+ | Node.js |
 
-只想看会话里哪里花得多，两个都能用；想把多出来的固定内容真正减掉，用 context-rx。
+To see where a session spends most, either tool works. To actually cut the extra fixed load, use context-rx.
 
-## 数据和隐私
+## Data and privacy
 
-- 两个脚本只读本机的会话日志和配置，不联网。
-- 报告写在 `~/.local/state/context-rx/reports/`，备份写在 `~/.local/state/context-rx/backups/`。
-- 设置文件里常有密钥。它只用脚本读、改要动的那个键，不整份读出，也不在回复里输出密钥。带密钥的 MCP 配置不会挪进会提交到仓库的文件。
+- Both scripts read only local session logs and settings. They do not use the network.
+- Reports go to `~/.local/state/context-rx/reports/`, and backups to `~/.local/state/context-rx/backups/`.
+- Settings files often hold secrets. It reads and changes only the one key it needs, with a script. It never reads a whole settings file aloud and never prints a secret in a reply. It never moves an MCP setup that holds a secret into a file that gets committed.
 
-## 撤销和卸载
+## Undo and uninstall
 
-- 撤销某次改动：照它给出的撤销命令，把备份拷回原处。`~/.claude.json` 不要整份拷回，只恢复改过的那个键。
-- 卸载：删掉技能目录里的 `context-rx`。报告和备份在 `~/.local/state/context-rx/`，要不要删由你定。
+- To undo a change: run the undo commands it gave you, which copy the backups back. Do not copy back the whole `~/.claude.json`; restore only the key that changed.
+- To uninstall: delete `context-rx` from the skills folder. Reports and backups are in `~/.local/state/context-rx/`; deleting them is up to you.
 
-## 已知限制
+## Known limits
 
-- 它读的是 Claude Code、Codex 内部的会话日志格式。工具升级后格式可能变，数字就会不准。
-- 提示词是中文写的。回复和报告支持中文、英文；英文文字没有经过英语母语者审读，欢迎指正。
-- 模型选语言偶尔会选错，说一句“in English”就能纠正。
-- 项目初始化、用 Codex 做体检，都还没有做过系统评估。
+- It reads the internal session log formats of Claude Code and Codex. When those tools update, the format may change and the numbers may become wrong.
+- The skill's instructions are written in Chinese. Replies and reports support English and Chinese. A native English speaker has not yet reviewed the English text; corrections are welcome.
+- The model sometimes picks the wrong language. Say "in English" to fix it.
+- Project setup, and checkups run in Codex, have not been evaluated systematically yet.
 
-## 许可证
+## License
 
-MIT，见 [LICENSE](LICENSE)。
+MIT. See [LICENSE](LICENSE).

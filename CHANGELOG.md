@@ -1,10 +1,20 @@
 <!--
-文档版本：2.1
+文档版本：2.2
 最后更新：2026-12-17
 说明：公开版变更记录草稿。只写公开版本；私有开发史不对外。
 -->
 
 # Changelog
+
+## 37.2 - 2026-12-17
+
+The repository page now shows the English README first. The skill works the same as 37.1.
+
+- `README.md` is now in English. The Chinese README moves to `README.zh-CN.md`.
+
+---
+
+仓库首页改为先显示英文介绍，Skill 和 37.1 相同：`README.md` 改为英文，中文介绍改名为 `README.zh-CN.md`。
 
 ## 37.1 - 2026-12-17
 
