@@ -3,8 +3,8 @@ name: context-rx
 description: "仅在用户显式调用时使用：给 Agent 做上下文体检、开瘦身方案（Context Rx，Rx 是处方），按情况选一段现成的提示词。初始化时先配好 Agent（Claude Code、Codex、AGY、Cursor、Grok Build、Kimi Code、Qoder）的全局守则，再给项目写 AGENTS.md；或给用了一段时间的项目做指令体检和省 token（读不读得到、重复、超限、按目录分层、没用的或放错级别的 MCP 和技能、没用的内置工具、工具搜索、缓存命中和击穿）；也可以只看用量数据，可指定时间段。Claude Code、Codex 每次都出离线 HTML 报告，其余 Agent 只查规则；先给方案，经同意再改，有备份可撤销。"
 disable-model-invocation: true
 metadata:
-  version: "37.2"
-  updated: "2026-12-17"
+  version: "38.1"
+  updated: "2026-12-19"
 ---
 
 # Context Rx（上下文体检）
@@ -47,7 +47,9 @@ metadata:
 
 用户只要看数据（“只看数据分析”“看看用量”“usage data only”，可带时间段）：不查问题、不出方案，照 [references/report.md](references/report.md)“只看数据”跑一次脚本，照抄终端结论两行，结束。当前 Agent 量不了 token 时，只回一句“<Agent> 量不了 token，只能查规则”，结束。
 
-用户要复查（“token 体检复查”“复查”“recheck”）：照 [references/report.md](references/report.md)“复查”跑一次脚本，结束。当前 Agent 量不了 token 时，按定期体检做。
+用户要复查（“token 体检复查”“复查”“recheck”）：照 [references/report.md](references/report.md)“复查”运行 `--recheck`。成功后结束。脚本退出码为 3（无匹配报告）或当前 Agent 量不了 token 时，按下面的定期体检流程做。
+
+用户回复“执行 N”“全部执行”或英文同义指令时，读 [references/apply.md](references/apply.md)。只按当前项目、当前 Agent 刚展示的方案执行。“全部执行”只包含原清单中明确推荐的自动执行项。待确认项和脚本补充的建议都不包含在内。
 
 其余按顺序判断：
 

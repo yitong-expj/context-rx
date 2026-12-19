@@ -1,6 +1,6 @@
 <!--
-文档版本：2.2
-最后更新：2026-12-17
+文档版本：3.2
+最后更新：2026-12-19
 说明：公开版中文 README 草稿（README.zh-CN.md；2.2 之前叫 README.md）。导出公开成品时放进包根目录，私有仓不装进安装包。
 2.2：改名为 README.zh-CN.md，GitHub 首页改为先显示英文；版本号改为 37.2；语言链接指向英文 README.md。
 2.1：版本号改为 37.1；搬到独立仓库 yitong-expj/context-rx（安装命令、skills.sh 徽章、手动安装改为克隆新仓库并去掉 .git）。
@@ -13,7 +13,7 @@
 
 # context-rx（上下文体检）
 
-[![version](https://img.shields.io/badge/version-37.2-blue)](CHANGELOG.md) [![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) [![python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#要先装什么) [![works with Claude Code | Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-D97757)](#安装) [![rules check: AGY | Cursor | Grok | Kimi | Qoder](https://img.shields.io/badge/rules%20check-AGY%20%7C%20Cursor%20%7C%20Grok%20%7C%20Kimi%20%7C%20Qoder-8A8A8A)](#要先装什么) [![skills.sh](https://skills.sh/b/yitong-expj/context-rx)](https://skills.sh/yitong-expj/context-rx/context-rx)
+[![version](https://img.shields.io/badge/version-38.1-blue)](CHANGELOG.md) [![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) [![python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#要先装什么) [![works with Claude Code | Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-D97757)](#安装) [![rules check: AGY | Cursor | Grok | Kimi | Qoder](https://img.shields.io/badge/rules%20check-AGY%20%7C%20Cursor%20%7C%20Grok%20%7C%20Kimi%20%7C%20Qoder-8A8A8A)](#要先装什么) [![skills.sh](https://skills.sh/b/yitong-expj/context-rx)](https://skills.sh/yitong-expj/context-rx/context-rx)
 
 [English](README.md)
 
@@ -65,7 +65,7 @@ Rx 是处方符号。它的做法和看病一样：先体检，再开方；你�
 /context-rx 帮我体检一下，能省的省掉
 ```
 
-它先量 30 天的日志，写好离线报告（就是开头那张图），再在会话里回你结论和待做。下面是开头那个项目的真实回复，待做只摘了 5 项（共 14 项）：
+它先量 30 天的日志，写好离线报告，再在会话里回你结论和待做。下面节选了旧版真实报告中的 5 项。新版将“你定”单列为“待确认”。
 
 > **📌 老项目 · 体检分 52 🟠 浪费 · 严重 2 项 · 中等 1 项 · 待做 14 项 · 每次开会话先读 46,848 → 36,898 token（🟢 ⬇️ 21%）**
 >
@@ -77,17 +77,14 @@ Rx 是处方符号。它的做法和看病一样：先体检，再开方；你�
 > | 6 | 本项目关 gen-video、dataviz 等 5 个技能 | 每次 1,100 | 自动执行 |
 > | 12 | 一个任务开一个会话；换任务前先 /clear | — | 你来执行 |
 >
-> 1. 回 **执行** 加编号，例如“执行 1”：我只改你点的项。改前备份，改完再出一份报告给你对比。
-> 2. 回 **全部执行**：我改 1、4、5、6、11、13、2、3、7、8、9、10。
-
 回复里的 ⬇️ 21% 只算改文件能省的部分；报告里的“少重读约 44%”还算上了第 12 项，也就是改用法省下的部分。
 
 到这一步，它没改任何文件。接下来：
 
-1. 你回“执行 1 4”（只改这几项）、“全部执行”或“明细 4”（先看第 4 项具体改哪几行）。
+1. 回“执行 1 4”只选这两项，或回“明细 4”先看改动。“全部执行”只改清单里明确推荐的自动执行项。上例的第 1 项需你单独选择。
 2. 它备份后再改，给出撤销命令。
 3. 你新开一个会话随便说一句，回来说“开好了”。它实测改后的数字，出改后报告。
-4. 7 天后说“复查”，看效果有没有保持住。
+4. 7 天后，在原项目里用原来的 Agent 说“复查”。找不到匹配报告时，它会做一次定期体检。
 
 ## 实测效果
 
@@ -144,7 +141,7 @@ cp -R context-rx ~/.claude/skills/context-rx
 
 ### 验证安装
 
-1. 在终端运行下面这条命令。装到哪个 Agent，就会打出那一行版本号，例如 `version: "37.2"`：
+1. 在终端运行下面这条命令。装到哪个 Agent，就会打出那一行版本号，例如 `version: "38.1"`：
 
    ```bash
    grep -H 'version:' ~/.claude/skills/context-rx/SKILL.md ~/.agents/skills/context-rx/SKILL.md
@@ -203,6 +200,7 @@ cp -R context-rx ~/.claude/skills/context-rx
 
 ## 撤销和卸载
 
+- 要退回 37.2，先把已安装的目录或链接移到技能目录外备份。在空目录中按手动安装步骤操作，克隆时用 `git clone --depth 1 --branch v37.2 https://github.com/yitong-expj/context-rx.git`。复制到各个原安装位置后，新开会话。
 - 撤销某次改动：照它给出的撤销命令，把备份拷回原处。`~/.claude.json` 不要整份拷回，只恢复改过的那个键。
 - 卸载：删掉技能目录里的 `context-rx`。报告和备份在 `~/.local/state/context-rx/`，要不要删由你定。
 

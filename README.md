@@ -1,6 +1,6 @@
 <!--
-Version: 2.2
-Updated: 2026-12-17
+Version: 3.2
+Updated: 2026-12-19
 Note: English README draft for the public release (README.md, shown first on GitHub; it was README.en.md before 2.2). Goes into the package root on export; not part of the private install package.
 2.2: renamed to README.md so GitHub shows English first; version number changed to 37.2; the language link points to README.zh-CN.md.
 2.1: version number changed to 37.1; moved to its own repository yitong-expj/context-rx (install command, skills.sh badge, manual install clones the new repository and removes .git).
@@ -13,7 +13,7 @@ Note: English README draft for the public release (README.md, shown first on Git
 
 # context-rx
 
-[![version](https://img.shields.io/badge/version-37.2-blue)](CHANGELOG.md) [![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) [![python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#requirements) [![works with Claude Code | Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-D97757)](#install) [![rules check: AGY | Cursor | Grok | Kimi | Qoder](https://img.shields.io/badge/rules%20check-AGY%20%7C%20Cursor%20%7C%20Grok%20%7C%20Kimi%20%7C%20Qoder-8A8A8A)](#requirements) [![skills.sh](https://skills.sh/b/yitong-expj/context-rx)](https://skills.sh/yitong-expj/context-rx/context-rx)
+[![version](https://img.shields.io/badge/version-38.1-blue)](CHANGELOG.md) [![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) [![python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#requirements) [![works with Claude Code | Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-D97757)](#install) [![rules check: AGY | Cursor | Grok | Kimi | Qoder](https://img.shields.io/badge/rules%20check-AGY%20%7C%20Cursor%20%7C%20Grok%20%7C%20Kimi%20%7C%20Qoder-8A8A8A)](#requirements) [![skills.sh](https://skills.sh/b/yitong-expj/context-rx)](https://skills.sh/yitong-expj/context-rx/context-rx)
 
 [中文](README.zh-CN.md)
 
@@ -65,7 +65,7 @@ In Claude Code, type:
 /context-rx give this project a checkup and cut what you can
 ```
 
-It reads 30 days of logs, writes the offline report (the image at the top), then replies with the result and the to-do list. This is the real reply for the project at the top, with 5 of its 14 to-dos:
+It reads 30 days of logs, writes the offline report, then replies with the result and the to-do list. This excerpt shows five items from a real report made with an earlier version. The new version groups "your call" items under "Needs confirmation."
 
 > **📌 Existing project · score 52 🟠 Wasteful · 2 severe problems · 1 moderate problem · 14 to-dos · session start 46,848 → 36,898 tokens (🟢 ⬇️ 21%)**
 >
@@ -77,17 +77,14 @@ It reads 30 days of logs, writes the offline report (the image at the top), then
 > | 6 | Turn off 5 skills in this project, including gen-video and dataviz | 1,100 per session | Agent does it |
 > | 12 | Use one session per task; run /clear before switching tasks | — | You do it |
 >
-> 1. Reply **apply** plus numbers, for example "apply 1": I change only those items. I back up first and give you a new report to compare afterwards.
-> 2. Reply **apply all**: I change 1, 4, 5, 6, 11, 13, 2, 3, 7, 8, 9, 10.
-
 The ⬇️ 21% in the reply counts only what file changes save. The "44% less" in the report also counts to-do 12, which saves by changing how you work.
 
 At this point it has changed no files. Next:
 
-1. You reply "apply 1 4" (only these items), "apply all", or "details 4" (show exactly which lines item 4 changes).
+1. Reply "apply 1 4" to select those two items, or "details 4" to review the changes first. "Apply all" covers only explicitly recommended automatic changes in the plan. You must select item 1 separately.
 2. It backs up, makes the changes, and gives you the undo commands.
 3. You start a new session, say anything, then come back and say "done". It measures the new numbers and writes an after-report.
-4. After 7 days, say "token checkup recheck" to see whether the savings held.
+4. After 7 days, say "token checkup recheck" in the same project with the same agent. If no matching report exists, the agent runs a regular checkup.
 
 ## Measured results
 
@@ -144,7 +141,7 @@ Then start a new session.
 
 ### Check the install
 
-1. Run this command in a terminal. It prints one version line for each agent you installed it for, for example `version: "37.2"`:
+1. Run this command in a terminal. It prints one version line for each agent you installed it for, for example `version: "38.1"`:
 
    ```bash
    grep -H 'version:' ~/.claude/skills/context-rx/SKILL.md ~/.agents/skills/context-rx/SKILL.md
@@ -203,6 +200,7 @@ To see where a session spends most, either tool works. To actually cut the extra
 
 ## Undo and uninstall
 
+- To return to 37.2, move the installed folder or link to a backup location outside the skills folders. Follow the manual install steps in an empty directory, using `git clone --depth 1 --branch v37.2 https://github.com/yitong-expj/context-rx.git`. Copy the folder to each original install location and start a new session.
 - To undo a change: run the undo commands it gave you, which copy the backups back. Do not copy back the whole `~/.claude.json`; restore only the key that changed.
 - To uninstall: delete `context-rx` from the skills folder. Reports and backups are in `~/.local/state/context-rx/`; deleting them is up to you.
 

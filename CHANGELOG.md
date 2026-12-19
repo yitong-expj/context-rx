@@ -1,10 +1,22 @@
 <!--
-文档版本：2.2
-最后更新：2026-12-17
+文档版本：3.1
+最后更新：2026-12-19
 说明：公开版变更记录草稿。只写公开版本；私有开发史不对外。
 -->
 
 # Changelog
+
+## 38.1 - 2026-12-19
+
+- **Apply all** now includes only automatic changes explicitly recommended in your plan. This also applies to older reports. Select a "your call" item by number. The agent shows the details of any extra suggestion from the report script before asking for approval.
+- **Recheck** uses the latest valid follow-up report for the same project and agent. It measures only sessions started after the changes. If no report matches, the agent runs a regular checkup.
+- **Scores** based on 50–299 messages now carry a small-sample notice in the terminal. With fewer than 50 messages, the report shows no score.
+
+---
+
+- **全部执行**只改方案中明确推荐的自动执行项。旧报告也按这条规则处理。“你定”的项目需要按编号选择。对于脚本补充的建议，Agent 会先列出具体改动，再请你确认。
+- **复查**选取同一项目、同一 Agent 最新的有效改后报告，只统计改动后新开的会话。找不到匹配报告时，Agent 会做一次定期体检。
+- **评分**依据为 50–299 条消息时，终端会提示“仅供参考”。少于 50 条消息时不打分。
 
 ## 37.2 - 2026-12-17
 
