@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# 版本：4.1 ｜ 更新时间：2026-12-08
+# 版本：6.3 ｜ 更新时间：2026-12-20
 """体检用的只读统计（只用标准库）：常驻开销、读到的指令文件、常驻工具、30 天用量、
 在哪几个项目用过、缓存命中与击穿。只输出数字、时间、名字、路径和类别，
 不输出会话正文、系统提示原文和配置值。
@@ -35,6 +35,24 @@ SECTIONS = ['base', 'files', 'tools', 'usage', 'where', 'cache', 'panel', 'discl
 def ts(t):
     return datetime.fromisoformat(t.replace('Z', '+00:00'))
 
+def utc_time(t):
+    """解析时间；不带时区的按 UTC（窗口边界都按 UTC 写，不带时区）。"""
+    d = ts(t)
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+def in_window(t, since, to):
+    # 例如 08:01:00Z 早于 08:01:00.000001Z，不能按字符串次序判断。
+    try:
+        at = utc_time(t)
+        return (since == '' or utc_time(since) <= at) and at < utc_time(to)
+    except (TypeError, ValueError, AttributeError, OverflowError):
+        return False
+
+
+def startup_in_window(start, first, since, to):
+    return in_window(start, since, to) and in_window(first, start, to)
+
+
 def fmt_k(n):
     return f"{n/1e6:.1f}M" if n >= 1e6 else f"{n/1e3:.0f}K"
 
@@ -58,27 +76,38 @@ def claude_dirs(project):
     return [d for d in glob.glob(os.path.join(base, '*'))
             if os.path.isdir(d) and (os.path.basename(d) == name or os.path.basename(d).startswith(name + '-'))]
 
+def claude_request_id(o, sub=False):
+    """首条输入、缓存、用量统计只认同一类真实请求。"""
+    if o.get('type') != 'assistant' or (o.get('isSidechain') and not sub):
+        return None
+    m = o.get('message')
+    if not isinstance(m, dict) or m.get('model') == '<synthetic>' or not m.get('usage'):
+        return None
+    return o.get('requestId') or m.get('id')
+
 def session_meta(path):
     """会话开始时间、cwd、版本、entrypoint、第一次请求的常驻开销。"""
-    first_ts = cwd = ver = ep = None
+    first_ts = cwd = ver = ep = base_at = None
     base = None
     for line in jl(path):
-        if '"timestamp"' not in line:
+        if '"timestamp"' not in line and '"assistant"' not in line and '"cwd"' not in line:
             continue
         try:
             o = json.loads(line)
         except ValueError:
             continue
+        if not isinstance(o, dict):
+            continue
         if first_ts is None and o.get('timestamp'):
             first_ts = o['timestamp']
         cwd = cwd or o.get('cwd')
-        if o.get('type') == 'assistant' and not o.get('isSidechain'):
-            u = (o.get('message') or {}).get('usage')
-            if u and base is None:
-                base = u.get('input_tokens', 0) + u.get('cache_read_input_tokens', 0) + u.get('cache_creation_input_tokens', 0)
-                ver, ep = o.get('version'), o.get('entrypoint')
-                break
-    return {'start': first_ts, 'cwd': cwd, 'version': ver, 'entrypoint': ep, 'base': base}
+        if claude_request_id(o):
+            u = o['message']['usage']
+            base = u.get('input_tokens', 0) + u.get('cache_read_input_tokens', 0) + u.get('cache_creation_input_tokens', 0)
+            base_at = o.get('timestamp')
+            ver, ep = o.get('version'), o.get('entrypoint')
+            break
+    return {'start': first_ts, 'cwd': cwd, 'version': ver, 'entrypoint': ep, 'base': base, 'base_at': base_at}
 
 TRUNC = {}   # 路径 -> Claude Code 在读进的内容末尾写的截断说明（MEMORY.md 超上限时）
 
@@ -133,7 +162,7 @@ def count_calls(path, since, to, mcp, builtin, skill, skill_names, sub=False):
         except ValueError:
             continue
         t = o.get('timestamp', '')
-        if not (since <= t < to):
+        if not in_window(t, since, to):
             continue
         if o.get('type') == 'assistant':
             for b in (o.get('message') or {}).get('content') or []:
@@ -142,8 +171,9 @@ def count_calls(path, since, to, mcp, builtin, skill, skill_names, sub=False):
                 n = b.get('name') or ''
                 if n.startswith('mcp__'):
                     mcp[n.split('__')[1]] += 1
-                elif not sub:
-                    builtin[n] += 1
+                else:
+                    if not sub:
+                        builtin[n] += 1
                     if n == 'Skill':
                         s = (b.get('input') or {}).get('skill')
                         if s:
@@ -251,15 +281,33 @@ def ro_target(info, keep_set):
     """能换成只读专用类型的子代理：只读通用型，且只用过白名单里的工具。"""
     return readonly_general(info) and not (set(info['called']) - keep_set)
 
+def project_key(cwd, root):
+    if not isinstance(cwd, str) or not os.path.isabs(cwd):
+        return '不明'
+    return '本项目' if under(os.path.realpath(cwd), root) else cwd
+
+
+def claude_project_metas(root):
+    # 编码后的目录名有碰撞，目录前缀只用于发现候选日志。
+    metas = {}
+    for d in claude_dirs(root):
+        for f in glob.glob(os.path.join(d, '*.jsonl')):
+            meta = session_meta(f)
+            if project_key(meta['cwd'], root) == '本项目':
+                metas[f] = meta
+    return metas
+
+
 def claude_report(a, since, to, out):
     root = os.path.realpath(a.project)
     SKILL_DIRS.append(os.path.join(root, '.claude', 'skills'))
-    files = a.file or [f for d in claude_dirs(a.project) for f in glob.glob(os.path.join(d, '*.jsonl'))]
+    metas = {f: session_meta(f) for f in a.file} if a.file else claude_project_metas(root)
+    files = list(metas)
     if not files:
         out['note'] = '没有找到本项目的 Claude Code 会话日志'
-        return
-    metas = {f: session_meta(f) for f in files}
-    in_win = [f for f in files if metas[f]['start'] and since <= metas[f]['start'] < to]
+        if 'where' not in a.sections:
+            return
+    in_win = [f for f in files if in_window(metas[f]['start'], since, to)]
     # 最近的交互（cli）会话；没有就取窗口内最近的任意会话
     win_sorted = sorted(in_win, key=lambda f: metas[f]['start'])
     cli = [f for f in win_sorted if metas[f]['entrypoint'] == 'cli']
@@ -267,7 +315,8 @@ def claude_report(a, since, to, out):
 
     base_res = None
     if 'base' in a.sections or 'panel' in a.sections:
-        rows = [dict(metas[f], session=os.path.basename(f)[:8]) for f in in_win if metas[f]['base']]
+        rows = [dict(metas[f], session=os.path.basename(f)[:8]) for f in in_win
+                if metas[f]['base'] and in_window(metas[f]['base_at'], metas[f]['start'], to)]
         rows.sort(key=lambda r: r['start'])
         res = {}
         for ep in sorted({r['entrypoint'] for r in rows}, key=str):
@@ -321,24 +370,35 @@ def claude_report(a, since, to, out):
                             [(n, abuiltin[n]) for n in zero_tools] + [(n, askill[n]) for n in zero_skills] if c}}
 
     if 'where' in a.sections:
+        out['本项目窗口内有用量的新会话'] = sum(
+            1 for f in in_win if metas[f]['base'] and in_window(metas[f]['base_at'], metas[f]['start'], to)
+            and project_key(metas[f]['cwd'], root) == '本项目')
+        known_skills = set(skill_names or ()) | set(getattr(a, 'review_skills', ()))
         per = defaultdict(lambda: defaultdict(Counter))  # kind -> name -> cwd -> n
+        history = getattr(a, 'review_history', None)
         for d in glob.glob(os.path.expanduser('~/.claude/projects/*')):
             for f in glob.glob(os.path.join(d, '*.jsonl')):
                 cwd = metas[f]['cwd'] if f in metas else session_meta(f)['cwd']
-                key = '本项目' if under(os.path.realpath(cwd or ''), root) else (cwd or os.path.basename(d))
+                key = project_key(cwd, root)
                 mcp, builtin, skill = Counter(), Counter(), Counter()
-                count_calls(f, since, to, mcp, builtin, skill, skill_names)
+                count_calls(f, since, to, mcp, builtin, skill, known_skills)
                 for sf in subagent_files(f):
-                    count_calls(sf, since, to, mcp, Counter(), Counter(), None, sub=True)
+                    count_calls(sf, since, to, mcp, Counter(), skill, known_skills, sub=True)
+                if history is not None and key == '本项目':
+                    count_calls(f, '', since, history['mcp'], Counter(), history['skills'], known_skills)
+                    for sf in subagent_files(f):
+                        count_calls(sf, '', since, history['mcp'], Counter(), history['skills'], known_skills, sub=True)
                 for n, c in mcp.items():
                     per['MCP'][n][key] += c
                 for n, c in skill.items():
                     per['技能'][n][key] += c
         out['where'] = {k: {n: dict(v.most_common()) for n, v in sorted(m.items())} for k, m in per.items()}
 
+    if not files:
+        return
     cstats = {}
     if 'cache' in a.sections or 'panel' in a.sections:
-        lines = cache_claude(files, since, a.min, a.detail, cstats)
+        lines = cache_claude(files, since, to, a.min, a.detail, cstats)
         if 'cache' in a.sections:
             out['cache'] = lines
     if 'panel' in a.sections:
@@ -403,19 +463,22 @@ def key_params(p):
             'effort': (p.get('output_config') or {}).get('effort'),
             '思考': (p.get('thinking') or {}).get('type')}
 
-def scan_claude_session(path, since, min_w):
+def scan_claude_session(path, since, to, min_w):
     reqs, usage, shapes = [], {}, {}
     last_src = None
     compacted = False
     has_api = False
-    fallback = {}
+    # 汇总复用报告的有效请求。api-request 只提供击穿归因和请求间隔。
+    requests = load_reqs(path)
+    times = {q['rid']: q['t'] for q in requests}
     for line in jl(path):
-        if ('"api-request' not in line and '"type":"assistant"' not in line
-                and '"type":"user"' not in line):
+        if '"api-request' not in line and '"assistant"' not in line and '"user"' not in line:
             continue
         try:
             o = json.loads(line)
         except ValueError:
+            continue
+        if not isinstance(o, dict):
             continue
         t = o.get('type')
         if t == 'api-request-shape':
@@ -425,7 +488,9 @@ def scan_claude_session(path, since, min_w):
             qs = o.get('querySource') or ''
             if not (qs.startswith('repl_main') or qs == 'sdk'):
                 continue
-            reqs.append({'id': o.get('id'), 'ts': o.get('timestamp', ''), 'base': o.get('base'),
+            if not in_window(o.get('timestamp'), '', to):
+                continue
+            reqs.append({'id': o.get('id'), 'ts': o['timestamp'], 'base': o.get('base'),
                          'shape': o.get('shapeHash'), 'params': key_params(o.get('params')),
                          'src': last_src, 'compacted': compacted})
             compacted = False
@@ -436,46 +501,33 @@ def scan_claude_session(path, since, min_w):
             elif s:
                 last_src = s
         elif t == 'assistant':
-            if o.get('isSidechain'):
-                continue
-            u = (o.get('message') or {}).get('usage')
-            if not u:
-                continue
+            rid = claude_request_id(o)
             ref = o.get('requestRef')
-            if ref and ref not in usage:
-                usage[ref] = u
-            rid = o.get('requestId') or (o.get('message') or {}).get('id')
-            if rid and rid not in fallback and o.get('timestamp', '') >= since:
-                fallback[rid] = u
+            if rid and ref and ref not in usage and rid in times and times[rid] == o.get('timestamp'):
+                usage[ref] = (times[rid], o['message']['usage'])
     res = {'n': 0, 'read': 0, 'write': 0, 'inp': 0, 'breaks': [], 'counted': has_api}
-    if not has_api:
-        for u in fallback.values():
+    for q in requests:
+        if in_window(q['t'], since, to):
             res['n'] += 1
-            res['read'] += u.get('cache_read_input_tokens', 0)
-            res['write'] += u.get('cache_creation_input_tokens', 0)
-            res['inp'] += u.get('input_tokens', 0)
-        return res
+            res['read'] += q['r']
+            res['write'] += q['w5'] + q['w1']
+            res['inp'] += q['i']
     prev = prev_any = None
     ttl_1h = False
     for r in reqs:
-        u = usage.get(r['id'])
-        if u is None:
+        at, u = usage.get(r['id'], (None, None))
+        if not in_window(at, '', to):
             prev_any = r
             continue
         cr = u.get('cache_read_input_tokens', 0)
         cw = u.get('cache_creation_input_tokens', 0)
         if (u.get('cache_creation') or {}).get('ephemeral_1h_input_tokens', 0) > 0:
             ttl_1h = True
-        if r['ts'] >= since:
-            res['n'] += 1
-            res['read'] += cr
-            res['write'] += cw
-            res['inp'] += u.get('input_tokens', 0)
-        if prev is not None and r['ts'] >= since:
+        if prev is not None and in_window(at, since, to):
             pu = prev['u']
             pctx = pu.get('cache_read_input_tokens', 0) + pu.get('cache_creation_input_tokens', 0)
             if cw >= min_w and cr < pctx * 0.9:
-                gap = (ts(r['ts']) - ts(prev['ts'])).total_seconds()
+                gap = (utc_time(r['ts']) - utc_time(prev['ts'])).total_seconds()
                 lim = 3600 if ttl_1h else 300
                 where = ''
                 if r['compacted']:
@@ -504,33 +556,22 @@ def scan_claude_session(path, since, min_w):
         prev_any = r
     return res
 
-def scan_subagents(session_path, since):
+def scan_subagents(session_path, since, to):
     n = read = write = inp = 0
     for f in subagent_files(session_path):
-        seen = set()
-        for line in jl(f):
-            if '"type":"assistant"' not in line:
-                continue
-            try:
-                o = json.loads(line)
-            except ValueError:
-                continue
-            u = (o.get('message') or {}).get('usage')
-            rid = o.get('requestId') or (o.get('message') or {}).get('id')
-            if not u or rid in seen or o.get('timestamp', '') < since:
-                continue
-            seen.add(rid)
-            n += 1
-            read += u.get('cache_read_input_tokens', 0)
-            write += u.get('cache_creation_input_tokens', 0)
-            inp += u.get('input_tokens', 0)
+        for q in load_reqs(f, sub=True):
+            if in_window(q['t'], since, to):
+                n += 1
+                read += q['r']
+                write += q['w5'] + q['w1']
+                inp += q['i']
     return n, read, write, inp
 
 def hit(read, write, inp):
     tot = read + write + inp
     return f"{read/tot*100:.1f}%" if tot else '—'
 
-def cache_claude(files, since, min_w, detail, stats=None):
+def cache_claude(files, since, to, min_w, detail, stats=None):
     lines = []
     tot = {'n': 0, 'read': 0, 'write': 0, 'inp': 0}
     cats = {}
@@ -538,8 +579,8 @@ def cache_claude(files, since, min_w, detail, stats=None):
     expired_w = []
     uncounted = 0
     for f in sorted(files, key=os.path.getmtime):
-        res = scan_claude_session(f, since, min_w)
-        s = scan_subagents(f, since)
+        res = scan_claude_session(f, since, to, min_w)
+        s = scan_subagents(f, since, to)
         sub = [x + y for x, y in zip(sub, s)]
         if res['n'] == 0:
             continue
@@ -621,24 +662,33 @@ def q_cost(q, basis, w5=None, w1=None, r=None):
 def load_reqs(path, sub=False):
     """按时间顺序的请求（requestId 去重）；compacted＝这次请求前刚压缩过。"""
     seen, out, compacted, eff1h = set(), [], False, False
+    start = None
     for line in jl(path):
+        if start is None and '"timestamp"' in line:
+            try:
+                start = utc_time(json.loads(line).get('timestamp'))
+            except (ValueError, TypeError, AttributeError, OverflowError):
+                pass
         if '"compact_boundary"' in line or '"isCompactSummary":true' in line:
             compacted = True
             continue
-        if '"type":"assistant"' not in line:
+        if '"assistant"' not in line:
             continue
         try:
             o = json.loads(line)
         except ValueError:
             continue
-        if o.get('isSidechain') and not sub:
+        try:
+            if start is None or utc_time(o.get('timestamp')) < start:
+                continue
+        except (TypeError, ValueError, AttributeError, OverflowError):
             continue
-        m = o.get('message') or {}
-        u = m.get('usage')
-        rid = o.get('requestId') or m.get('id')
-        if not u or not rid or rid in seen or not o.get('timestamp') or m.get('model') == '<synthetic>':
+        rid = claude_request_id(o, sub)
+        if not rid or rid in seen:
             continue
         seen.add(rid)
+        m = o['message']
+        u = m['usage']
         w = u.get('cache_creation_input_tokens', 0)
         w1 = (u.get('cache_creation') or {}).get('ephemeral_1h_input_tokens', 0)
         ttl = o.get('promptCacheRequested')
@@ -668,7 +718,7 @@ def mid_gap(prev, q):
 def panel_claude(files, since, to, after, cache_stats, base_min):
     mains = {f: load_reqs(f) for f in files}
     subs = {f: [load_reqs(sf, sub=True) for sf in subagent_files(f)] for f in files}
-    win = lambda q: since <= q['t'] < to
+    win = lambda q: in_window(q['t'], since, to)
     tot = dict.fromkeys(BASES, 0.0)
     share = {b: Counter() for b in BASES}
     ctx, nmain, compactions = [], 0, 0
@@ -1066,10 +1116,11 @@ def codex_report(a, since, to, out):
     n = inp = cached = 0
     all_recs = []
     for f in glob.glob(os.path.expanduser('~/.codex/sessions/*/*/*/rollout-*.jsonl')):
-        cwd = start = base = None
+        cwd = start = base = base_at = None
         agents_len = None
+        first_seen = False
         recs, last_tc = [], None
-        mcp = Counter()
+        mcp, seen_calls = Counter(), set()
         for line in jl(f):
             if cwd is None and '"session_meta"' in line:
                 try:
@@ -1077,7 +1128,7 @@ def codex_report(a, since, to, out):
                 except ValueError:
                     continue
                 cwd = (o.get('payload') or {}).get('cwd') or ''
-                start = o.get('timestamp')
+                start = (o.get('payload') or {}).get('timestamp') or o.get('timestamp')
                 continue
             if '"McpToolCall"' in line:
                 try:
@@ -1085,10 +1136,16 @@ def codex_report(a, since, to, out):
                 except ValueError:
                     continue
                 it = ((o.get('payload') or {}).get('item') or {})
-                if it.get('type') == 'McpToolCall' and since <= o.get('timestamp', '') < to:
-                    mcp[it.get('server')] += 1
+                if it.get('type') == 'McpToolCall' and in_window(o.get('timestamp'), since, to):
+                    call = it.get('id') or it.get('call_id')
+                    if isinstance(call, str) and call:
+                        if call in seen_calls:
+                            continue
+                        seen_calls.add(call)
+                    if isinstance(it.get('server'), str):
+                        mcp[it['server']] += 1
                 continue
-            here = under(os.path.realpath(cwd or ''), root)
+            here = project_key(cwd, root) == '本项目'
             if not here:
                 continue
             if '"world_state"' in line and agents_len is None:
@@ -1106,22 +1163,25 @@ def codex_report(a, since, to, out):
                 p = o.get('payload') or {}
                 if o.get('type') == 'token_usage_record':
                     u = p.get('usage') or {}
-                    if base is None:
-                        base = u.get('input_tokens', 0)
-                    if since <= o.get('timestamp', '') < to:
+                    if not first_seen:
+                        first_seen = True
+                        base = u.get('input_tokens')
+                        base_at = o.get('timestamp')
+                    if in_window(o.get('timestamp'), since, to) and (not start or in_window(o.get('timestamp'), start, to)):
                         recs.append(u)
                 elif p.get('type') == 'token_count' and (p.get('info') or {}).get('total_token_usage'):
                     if since <= o.get('timestamp', '') < to:
                         last_tc = p['info']['total_token_usage']
-        key = '本项目' if under(os.path.realpath(cwd or ''), root) else (cwd or '不明')
+        key = project_key(cwd, root)
         for s, c in mcp.items():
             where[s][key] += c
             if key == '本项目':
                 mcp_here[s] += c
         if key != '本项目':
             continue
-        if start and since <= start < to:
-            sessions.append({'开始': local(start), '常驻 token': base, 'AGENTS 字节': agents_len})
+        if in_window(start, since, to):
+            sessions.append({'开始': local(start), '常驻 token': base if in_window(base_at, start, to) else None,
+                             'AGENTS 字节': agents_len})
         if recs or last_tc:
             n += 1
         all_recs += recs
@@ -1137,6 +1197,7 @@ def codex_report(a, since, to, out):
     if 'usage' in a.sections:
         out['usage'] = {'MCP 服务': dict(mcp_here.most_common())}
     if 'where' in a.sections:
+        out['本项目窗口内有用量的新会话'] = sum(1 for s in sessions if s['常驻 token'])
         out['where'] = {'MCP': {s: dict(v.most_common()) for s, v in sorted(where.items(), key=lambda x: str(x[0]))}}
     if 'panel' in a.sections:
         bases = [r['常驻 token'] for r in sessions[-5:] if r['常驻 token']]

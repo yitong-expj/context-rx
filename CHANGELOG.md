@@ -1,10 +1,26 @@
-<!--
-文档版本：3.1
-最后更新：2026-12-19
-说明：公开版变更记录草稿。只写公开版本；私有开发史不对外。
--->
+<!-- 文档版本：4.5 ｜ 最后更新：2026-12-20 -->
 
 # Changelog
+
+## 39.4 - 2026-12-20
+
+- **Startup measurement.** Compare the first request from a fresh session before and after a change. Use the same opening message both times. The report shows cached input separately and flags missing or incomparable samples.
+- **Usage reports.** An invalid first timestamp leaves startup input unmeasured. Later requests still count toward usage. Claude Code checks the session folder and shows earlier tool and skill use when the current count is zero.
+- **Rule checks.** Review each rule against its original criteria. A regression takes priority over token savings. Optional scenarios test decisions with tools disabled. The report lists the extra usage when available.
+- **Undo by item.** Preview the affected files and confirm recovery separately. Later edits block automatic restoration. A fresh check verifies the rules after the files are restored.
+- **Tool review.** Review dependencies and cross-project usage before disabling an MCP server or skill. This check also applies during project setup. Items that need confirmation stay out of "Apply all".
+- **AGY.** The instructions put the introduction before project checks and ask AGY to cite the relevant section of the skill guide. Project rule references use verified wording or line numbers.
+- **Recheck.** Request a specific batch and review actual task evidence separately from the original check. Earlier reports remain readable. Missing evidence stays unknown.
+
+---
+
+- **启动复测。** 修改前后分别新开会话，发送相同首句。报告对比首条输入，单列缓存命中，标出缺测或不可比的样本。
+- **用量报告。** 首条请求时间无效时保留缺测，后续有效请求仍计入用量。Claude Code 按会话工作目录核对项目，列出窗口内零调用的工具和技能的历史使用次数。
+- **逐条核对。** 用原判据检查每条规则。发现退步时优先暂停相关改动。高风险规则可选禁用工具的模拟决策。报告单列可计量的额外用量。
+- **按编号撤销。** 先预览文件范围，再单独确认恢复。文件有后续编辑时停止自动覆盖。文件恢复后另开会话复测规则。
+- **工具核对。** 停用 MCP 服务或技能前先核对依赖和跨项目使用。项目初始化时也做同样的核对。待确认项不进入“全部执行”。
+- **AGY。** 明确体检前的开场顺序。引用技能说明时按小节定位，引用项目规则时使用已核实的原文或行号。
+- **主动复查。** 可以指定批次，分开查看即时复测和后续任务证据。旧报告仍可读取，缺失的证据保留为未知。
 
 ## 38.1 - 2026-12-19
 

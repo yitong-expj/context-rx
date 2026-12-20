@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
-# 版本：8.2 ｜ 更新时间：2026-12-19
+# 版本：9.3 ｜ 更新时间：2026-12-20
 """体检报告：算等级、和业界比、改完预计，出一份离线 HTML（和同名 JSON），终端只打几行摘要。
 只读日志，只写报告文件。只数 token 和次数，不折算钱。
 
 报告有两页：“体检结论”和“数据分析”（按天、按小时、模型、子代理、token 种类）。体检结论分几种：
   体检（默认）：待做清单里有项 → 问题版；没有项 → 没问题版。
   --init：初始化版，待做清单里带草稿（drafts）。
-  --before 改前报告.json：改后复查版，带改前、现在。改完马上出时，时间段里还混着改前的会话：
-    会话长度、压缩、缓存、子代理这几项不打分，写复查日期（改前报告那天 + 7 天）；
+  --before 改前报告.json --changed-at 改动完成时间：只看此后新开的会话，缺时间时待复测。
+    会话长度、压缩、缓存、子代理这几项不打分，写复查日期（改动完成日 + 7 天）；
+  --rules 证据.json：改前固定规则判据，改后与 --before 同用。- 表示从标准输入读。
+    改前从本批起点开始，--from 只能缩短窗口。即时对比仅统计根目录固定首句会话。
   --recheck：从同项目、同 Agent 的待复查报告取改前报告，只看改后新开的会话。无有效记录时退出 3。
+  --recheck --batch 批次 --behavior -：按原规则核对后续任务。--show-scope 只读出取证范围。
   --data-only：只出数据分析页。
 
 用法：
   python3 render_report.py --agent claude <项目路径> [--plan 待做.json | --plan -] [--out 报告.html] [--open]
   python3 render_report.py --agent claude <项目路径> --init --plan - [--open]
-  python3 render_report.py --agent claude <项目路径> --before 改前报告.json [--open]
+  python3 render_report.py --agent claude <项目路径> --before 改前报告.json --changed-at 2026-12-19T10:00:00Z [--open]
   python3 render_report.py --agent codex <项目路径> --recheck [--open]
   python3 render_report.py --agent claude <项目路径> --data-only [--from 2026-11-20] [--to 2026-12-06] [--open]
   python3 render_report.py --agent codex  <项目路径> [...]
@@ -24,7 +27,7 @@
 --out：默认 ~/.local/state/context-rx/reports/<项目>-<Agent>-<日期时间含微秒>.html。
 --lang zh|en：报告和终端摘要的语言。不给时按系统语言（LC_ALL、LC_MESSAGES、LANG，macOS 再看系统首选语言）：zh 开头用中文，其余用英文。
 --which-lang：单独使用，只打印按系统语言选出的 zh 或 en。
-报告不连外网，不含会话正文：只有数字、模型名、项目名和待做清单里的文字。
+报告不连外网，不含会话正文。包含统计、模型名、项目名、方案和脱敏的规则核对摘要。
 """
 import argparse, glob, html, importlib.util, json, math, os, re, statistics, subprocess, sys
 from collections import Counter, defaultdict
@@ -35,6 +38,15 @@ sys.dont_write_bytecode = True
 _spec = importlib.util.spec_from_file_location('ur', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'usage_report.py'))
 ur = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ur)
+_rule_spec = importlib.util.spec_from_file_location('verification', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'verification.py'))
+verification = importlib.util.module_from_spec(_rule_spec)
+_rule_spec.loader.exec_module(verification)
+_behavior_spec = importlib.util.spec_from_file_location('behavior', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'behavior.py'))
+behavior = importlib.util.module_from_spec(_behavior_spec)
+_behavior_spec.loader.exec_module(behavior)
+_tool_spec = importlib.util.spec_from_file_location('tool_review', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tool_review.py'))
+tool_review = importlib.util.module_from_spec(_tool_spec)
+_tool_spec.loader.exec_module(tool_review)
 
 def _skill_version():
     """报告页脚的版本取 SKILL.md 的 metadata.version，免得两处对不上。"""
@@ -114,10 +126,8 @@ def sentences(t):
 
 LTZ = datetime.now().astimezone().tzinfo   # 本机时区：按天、按小时都按它分
 
-def P(t):
-    """解析时间；不带时区的按 UTC（窗口边界都按 UTC 写，不带时区）。"""
-    d = ur.ts(t)
-    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+P = ur.utc_time
+in_window = ur.in_window
 
 def tsec(t):
     return P(t).timestamp()
@@ -129,7 +139,7 @@ def loc(t):
 
 def claude_measure(files, since, to):
     """一组会话日志在窗口内的数字：会话、上下文、压缩、命中率、缓存重写、只读通用型子代理。只数 token 和次数。"""
-    win = lambda q: since <= q['t'] < to
+    win = lambda q: in_window(q['t'], since, to)
     mains = {f: ur.load_reqs(f) for f in files}
     metas = {f: ur.session_meta(f) for f in files}
     nbreak, xbreak = Counter(), Counter()
@@ -159,10 +169,10 @@ def claude_measure(files, since, to):
         sessions += any_in
         comp_sess += f_comp
     sub_info = [ur.subagent_info(sf) for f in files for sf in ur.subagent_files(f)]
-    ro = [i for i in sub_info if i['start'] and since <= i['start'] < to and i['first'] and ur.readonly_general(i)]
+    ro = [i for i in sub_info if i['start'] and in_window(i['start'], since, to) and i['first'] and ur.readonly_general(i)]
     keep_set = ur.ro_whitelist(ro)[0] if ro else set()
     n = len(ctx)
-    rows = [metas[f] for f in files if metas[f]['base'] and metas[f]['start'] and since <= metas[f]['start'] < to]
+    rows = [m for m in metas.values() if m['base'] and ur.startup_in_window(m['start'], m['base_at'], since, to)]
     rows.sort(key=lambda r: r['start'])
     cli = [r['base'] for r in rows if r['entrypoint'] == 'cli'][-5:]
     anyb = [r['base'] for r in rows][-5:]
@@ -192,7 +202,7 @@ def _add(b, q):
     b['cr'] += q['r']; b['cw'] += q['w5'] + q['w1']; b['i'] += q['i']; b['o'] += q['o']
 
 def _days(since, to):
-    d, end, out = loc(since).date(), (loc(to) - timedelta(seconds=1)).date(), []
+    d, end, out = loc(since).date(), (loc(to) - timedelta(microseconds=1)).date(), []
     while d <= end:
         out.append(d.isoformat())
         d += timedelta(days=1)
@@ -208,7 +218,7 @@ def claude_analysis(files, since, to):
     seen = set()
     for f in files:
         for q in ur.load_reqs(f):
-            if not (since <= q['t'] < to) or q['rid'] in seen:
+            if not in_window(q['t'], since, to) or q['rid'] in seen:
                 continue
             seen.add(q['rid'])
             lt = loc(q['t'])
@@ -225,7 +235,7 @@ def claude_analysis(files, since, to):
                 at = L('不明', 'unknown')
             first = None
             for q in ur.load_reqs(sf, sub=True):
-                if not (since <= q['t'] < to) or q['rid'] in seen:
+                if not in_window(q['t'], since, to) or q['rid'] in seen:
                     continue
                 seen.add(q['rid'])
                 lt = loc(q['t'])
@@ -246,9 +256,6 @@ def claude_analysis(files, since, to):
         v['first'] = int(statistics.median(v['first'])) if v['first'] else 0
     return {'day': day, 'hour': hour, 'model': dict(model), 'atype': dict(atype)}
 
-def claude_project_files(path):
-    return [f for d in ur.claude_dirs(path) for f in glob.glob(os.path.join(d, '*.jsonl'))]
-
 def case_of(m):
     if not m or not m['requests']:
         return 'new'
@@ -258,13 +265,146 @@ def case_of(m):
 
 # ---------------- 计算：Codex ----------------
 
+# 只保存复测所需字段。首句只认约定口令，不保存正文、摘要或用户自定义规则。
+def startup_profile(path, agent):
+    entry = version = model = prompt = cached = None
+    for line in ur.jl(path):
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(o, dict):
+            continue
+        kind = o.get('type')
+        p = o.get('payload') or {}
+        if not isinstance(p, dict):
+            continue
+        if agent == 'codex':
+            if kind == 'session_meta':
+                entry, version = p.get('source'), p.get('cli_version')
+                if isinstance(entry, dict) and 'subagent' in entry:
+                    return {'exclude': True}
+            elif kind == 'event_msg' and p.get('type') == 'user_message' and prompt is None:
+                prompt = p.get('message')
+            elif kind == 'event_msg' and p.get('type') == 'item_completed' and prompt is None:
+                item = p.get('item')
+                if isinstance(item, dict) and item.get('type') == 'UserMessage':
+                    blocks = item.get('content') or []
+                    if len(blocks) == 1 and isinstance(blocks[0], dict) and blocks[0].get('type') == 'text':
+                        prompt = blocks[0].get('text')
+                    else:
+                        prompt = ''  # 附件或混合输入不能视为标准首句。
+            elif kind == 'turn_context':
+                model = p.get('model')
+            elif kind == 'token_usage_record':
+                cached = (p.get('usage') or {}).get('cached_input_tokens')
+                model = p.get('model') or model
+                break
+        elif not o.get('isSidechain'):
+            message = o.get('message') or {}
+            if not isinstance(message, dict):
+                continue
+            if kind == 'user' and not o.get('isMeta') and prompt is None:
+                prompt = message.get('content')
+                if isinstance(prompt, list):
+                    prompt = (prompt[0].get('text') if len(prompt) == 1 and isinstance(prompt[0], dict)
+                              and prompt[0].get('type') == 'text' else '')
+            if ur.claude_request_id(o):
+                entry, version = o.get('entrypoint'), o.get('version')
+                model, cached = message.get('model'), message['usage'].get('cache_read_input_tokens')
+                break
+    prompt = prompt.strip() if isinstance(prompt, str) else ''
+    if prompt.startswith('[context-rx:verify]'):
+        return {'exclude': True}
+    fixed = {'Reply only OK.': 'en', '只回复 OK。': 'zh'}.get(prompt)
+
+    def label(v):
+        return v if isinstance(v, str) and re.fullmatch(r'[\w.+:/-]{1,100}', v) else None
+    return {'entry': label(entry), 'version': label(version), 'model': label(model),
+            'prompt': fixed, 'cached': cached if type(cached) is int and cached >= 0 else None}
+
+
+def startup_sample(sessions, measured, agent, root, since, to, after):
+    """普通报告跟随原统计量。即时复测优先取最近一次固定首句，否则只列观测。"""
+    if not measured:
+        return {}
+    candidates = []
+    for s in sessions:
+        if not s.get('base') or not ur.startup_in_window(s['start'], s['base_at'], since, to):
+            continue
+        if not after and (s['base'] != measured.get('base') or
+                          (measured.get('base_from') == 'cli' and s.get('entrypoint') != 'cli')):
+            continue
+        cwd = s.get('cwd')
+        if not isinstance(cwd, str) or not os.path.isabs(cwd):
+            continue
+        profile = s.get('profile') or startup_profile(s['path'], agent)
+        if profile.get('exclude'):
+            continue
+        candidates.append((s, profile))
+    if not candidates:
+        if after:
+            measured['base'] = None
+        return {}
+    s, profile = max(candidates, key=lambda pair: (bool(pair[1]['prompt']), P(pair[0]['start'])))
+    if after:
+        measured['base'] = s['base']
+        measured['base_from'] = profile['entry'] if agent == 'claude' else 'codex'
+    return dict(profile, at=P(s['start']).astimezone(timezone.utc).isoformat(), root_cwd=os.path.realpath(s['cwd']) == root, base=s['base'])
+
+
+def retest_result(d, before, changed):
+    old = before.get('startup') if isinstance(before.get('startup'), dict) else {}
+    new = d['startup']
+    base = next(r for r in d['rows'] if r['key'] == 'base')
+    a, b = base.get('before'), base.get('value')
+    result = dict(before=a, after=b, before_cached=old.get('cached'), after_cached=new.get('cached'),
+                  before_window=[before['since'], before['to']], after_window=[changed, d['to']],
+                  sessions=d['measure'].get('sessions', 0), scope='batch', rules='unknown',
+                  delta_pct=None, status='pending', reasons=[])
+    values = ' → '.join(TOK(x) if x else '—' for x in (a, b))
+    line = L(f'整批首条输入 {values} token', f'First input for the batch: {values} tokens')
+    if not changed or not b or not a:
+        why = (L('缺少改动完成时间', 'change time unknown') if not changed else
+               L('没有合格的改后首条请求', 'no eligible first request') if not b else
+               L('改前没有首条输入', 'no baseline input'))
+        result['reasons'] = [why]
+        line += L(f'。待复测（{why}）。核实完成时间，在原目录用相同入口、模型、版本和首句新开会话。',
+                  f'. Retest pending ({why}). Verify the change time and start a fresh session in the original folder with the same client, version, model and opening message.')
+    else:
+        for k, name in [('entry', L('入口', 'entry point')), ('model', L('模型', 'model')),
+                        ('version', L('客户端版本', 'client version')), ('prompt', L('固定首句', 'opening message')),
+                        ('root_cwd', L('项目目录', 'project folder'))]:
+            if not old.get(k) or not new.get(k) or old[k] != new[k]:
+                result['reasons'].append(name)
+        if old.get('base') != a:
+            result['reasons'].append(L('改前样本', 'baseline sample'))
+        if result['reasons']:
+            result['status'] = 'observed'
+            line += L('。条件不同或未知，无法归因。请核对', '. Observed only. Check missing or different conditions: ') + J(result['reasons'])
+        else:
+            pct = (b - a) * 100 / a
+            result.update(status='measured', delta_pct=pct)
+            change = L('持平', 'unchanged') if b == a else (
+                (L('增加 ', 'up ') if b > a else L('下降 ', 'down ')) + f'{abs(pct):.4g}%')
+            line += L(f'（实测，{change}）', f' (measured, {change})')
+    result['summary'] = line.rstrip('。.')
+    result['detail'] = L('改前 / 改后窗口（UTC）', 'Before / after windows (UTC)') + ' ' + ' / '.join(
+        ' – '.join(t or '—' for t in window) for window in (result['before_window'], result['after_window']))
+    result['detail'] += L(f"。合格新会话 {result['sessions']} 个。首条输入中缓存命中 ",
+                          f". Eligible new sessions: {result['sessions']}. Cached input included: ") + ' → '.join(
+        TOK(x) if x is not None else '—' for x in (result['before_cached'], result['after_cached']))
+    return result
+
+
 def codex_groups(since, to):
     """按会话 cwd 分组的 Codex 请求记录。"""
     groups = {}
     for f in glob.glob(os.path.expanduser('~/.codex/sessions/*/*/*/rollout-*.jsonl')):
         if os.path.getmtime(f) < tsec(since):
             continue
-        cwd, start, base, recs = None, None, None, []
+        cwd, start, base, base_at, recs = None, None, None, None, []
+        first_seen = False
         for line in ur.jl(f):
             if cwd is None and '"session_meta"' in line:
                 try:
@@ -283,14 +423,21 @@ def codex_groups(since, to):
                 if o.get('type') != 'token_usage_record':
                     continue
                 u = (o.get('payload') or {}).get('usage') or {}
-                # 在按统计窗口筛选之前保留开始时间，不能拿窗口内首条请求代替。
-                start = start or o.get('timestamp')
-                if base is None:
-                    base = u.get('input_tokens', 0)
-                if since <= o.get('timestamp', '') < to:
-                    recs.append((o['timestamp'], u))
-        if cwd and recs:
-            groups.setdefault(os.path.realpath(cwd), []).append({'start': start, 'base': base, 'recs': recs})
+                # 首条缺时间或越界也占住位置。后续请求只能用于用量统计。
+                if not first_seen:
+                    first_seen = True
+                    base_at = o.get('timestamp')
+                    if ur.startup_in_window(start, base_at, since, to):
+                        base = u.get('input_tokens')
+                # 统一为 UTC 无后缀时间，评分和用量使用完全相同的排序键。
+                try:
+                    at = P(o.get('timestamp')).astimezone(timezone.utc).replace(tzinfo=None).isoformat()
+                except (TypeError, ValueError, AttributeError, OverflowError):
+                    continue
+                if since <= at < to and (not start or in_window(at, start, to)):
+                    recs.append((at, u))
+        if isinstance(cwd, str) and cwd and recs:
+            groups.setdefault(os.path.realpath(cwd), []).append({'start': start, 'base': base, 'base_at': base_at, 'recs': recs, 'path': f, 'cwd': cwd})
     return groups
 
 def codex_measure(sess):
@@ -356,9 +503,9 @@ def drop_small(plan):
                                          f'saves about {int(i.get("save") or 0):,} per session, under {MIN_SAVE}, not worth it')} for i in small]
     return small
 
-# ---------------- 体检分 ----------------
+# ---------------- 用量分 ----------------
 # 每条消息超出基准值的部分 = max(这个会话开会话先读超出基准值的量, 这条消息整条超出会话长度基准值的量)，不超过这条消息本身。
-# 体检分 = 100 − 先读扣分 − 会话扣分（各自四舍五入，加起来对得上）。基准值和卡片上的一致，不另定权重。
+# 用量分 = 100 − 先读扣分 − 会话扣分（各自四舍五入，加起来对得上）。基准值和卡片上的一致，不另定权重。
 SCORE_REF = {'claude': (30000, 126000), 'codex': (24000, 116000)}
 # 分档：95 / 80 / 50 沿用单项的 5% / 20% / 50%；65 把 50–80 分成两段（12-16 本机 54 个会话里约 70% 落在 50–80，不分就看不出改进）
 SCORE_MIN, SCORE_FEW = 50, 300   # 消息少于 50 条不打分；少于 300 条（和“数据少”同一条线）照打，写“只当参考”
@@ -370,9 +517,9 @@ def _score(pairs, agent):
     rb, rc = SCORE_REF[agent]
     tot = wb = wc = n = 0
     for b, c in pairs:
-        if not c:
+        if not c or not b:
             continue
-        a, x = min(c, max(0, (b or 0) - rb)), max(0, c - rc)
+        a, x = min(c, max(0, b - rb)), max(0, c - rc)
         tot += c; n += 1; wb += a; wc += max(0, min(c, max(a, x)) - a)
     if not tot:
         return None
@@ -386,8 +533,10 @@ def score_claude(files, since, to, started=None):
         me = ur.session_meta(f)
         if started and (me.get('start') or '') < started:
             continue
+        if not ur.startup_in_window(me['start'], me['base_at'], since, to):
+            continue
         b = me.get('base')
-        pairs += [(b, q['i'] + q['r'] + q['w5'] + q['w1']) for q in ur.load_reqs(f) if since <= q['t'] < to]
+        pairs += [(b, q['i'] + q['r'] + q['w5'] + q['w1']) for q in ur.load_reqs(f) if in_window(q['t'], since, to)]
     return _score(pairs, 'claude')
 
 def started_since(session, cutoff):
@@ -478,7 +627,7 @@ def claude_static(root, files):
         agents = os.path.join(root, 'AGENTS.md')
         if os.path.isfile(agents) and (not own or any('@AGENTS.md' in open(p, encoding='utf-8', errors='ignore').read() for p in own)):
             paths.append(agents)
-        for d in ur.claude_dirs(root):
+        for d in sorted({os.path.dirname(f) for f in files}):
             mp = os.path.join(d, 'memory', 'MEMORY.md')
             if os.path.isfile(mp):
                 paths.append(mp)
@@ -770,6 +919,8 @@ class Sec:
 
 def vs_before(r):
     """复查版：和改前比。返回 (变好了吗, “比改前少 34%”)；没有改前的数或几乎没变时返回 None。"""
+    if r.get('observation_only'):
+        return None
     b, v = r.get('before'), r.get('value')
     if b is None or v is None or not b or abs(v - b) < max(abs(b) * 0.01, 0.5):
         return None
@@ -917,6 +1068,8 @@ def intro(d, kind, conclusion=''):
               f'All {agent} session logs of this project in this period' + (' (subagents included)' if n else '') + '. ')) if me.get('sessions') else ''
     case = 'stale' if d.get('stale') else d['case']
     D = L('数据', 'Data')
+    if kind == 'recheck':
+        logs = L('仅统计符合复测条件的新会话。', 'Only eligible new sessions are counted. ')
     if kind == 'data':
         name, duty = L('用量数据', 'Usage data'), L('只统计 token 用量，按天、小时、模型、子代理拆开。不查问题，不给建议。',
                                                  'Token usage only, split by day, hour, model and subagent. No checks and no advice.')
@@ -938,7 +1091,7 @@ def intro(d, kind, conclusion=''):
                      else L('项目里的规则文件、记忆和配置。还没有会话日志。', 'Project rule files, memory and settings. No session logs yet. ')) + where)]
         if scope_words(d):
             rows.append((L('查了', 'Checked'), E(scope_words(d) + L('。', '.'))))
-    if case_text(case)[1] and kind not in ('data', 'init'):
+    if case_text(case)[1] and kind not in ('data', 'init', 'recheck'):
         rows.append((L('注意', 'Note'), E(case_text(case)[1])))
     if conclusion:
         rows.append((L('结论', 'Result'), conclusion))
@@ -949,7 +1102,7 @@ def intro(d, kind, conclusion=''):
 def gain(i, d, init=False):
     k, s = i.get('kind'), int(i.get('save') or 0)
     per = L('每次开会话', 'per new session')
-    if init:
+    if init and not s:
         if i.get('add') is None:
             return '—'
         a = int(i.get('add') or 0)
@@ -984,7 +1137,7 @@ def fix_text():
             'ctx': use, 'compact': use, 'hit': away, 'breaks': away,
             'sub': L('只读、审查类的子代理改用只读类型，少带工具说明。', 'Use the read-only type for read-only and review subagents, so they carry fewer tool descriptions.'),
             'memory': L('MEMORY.md 只留每次都要用的索引，过时的删掉。', 'Keep only the index entries needed every time in MEMORY.md; delete outdated ones.'),
-            'mcp': L('30 天没用过的 MCP 停掉，或只在用它的项目里开。', 'Turn off MCP servers unused for 30 days, or enable them only in the projects that use them.'),
+            'mcp': L('核对常驻开销、规则依赖和其他项目的调用记录。零调用不足以判断能否停用。', 'Check loading, dependencies and usage in other projects. Zero calls alone do not justify disabling a server.'),
             'rule': L('规则文件只留每次都要用的，细节放进别的文件，留一行指路。', 'Keep only rules needed every time in the rule file; move details to other files and leave a one-line pointer.')}
 
 def rkey(r):
@@ -1103,7 +1256,7 @@ def plan_todos(probs, items, fixes, checked, d):
     if recheck:
         todos.append(recheck)
     # 编号：清单里的项用清单编号，其余接着往后排
-    nxt = max([int(i.get('no') or 0) for i in items] + [0]) + 1
+    nxt = max([int(i.get('no') or 0) for i in items] + [int(r['no']) for r in d.get('tool_reviews', [])] + [0]) + 1
     for t in todos:
         if t['kind'] == 'file':
             t['no'] = t['item'].get('no', '')
@@ -1243,9 +1396,18 @@ def exec_nos(todos):
     """“全部执行”只接受清单内明确推荐的项。"""
     return [t['no'] for t in todos if todo_type(t) == 'auto']
 
+def record_todos(todos, d):
+    d['exec_nos'] = exec_nos(todos)
+    d['confirm_nos'] = [t['no'] for t in todos if todo_type(t) == 'confirm']
+    d['todo_rows'] = todo_rows(todos, d)
+
+
 def next_lines(d):
     """终端“下一步”：只给执行的选项，编号和 HTML 待做一致。"""
     nums = d.get('exec_nos')
+    if not nums and any(r['state'] == 'pending' for r in d.get('tool_reviews', [])):
+        return [L('先核实待确认的工具。核对清单中的保留和待确认项均不会执行。',
+                  'Review pending tools first. Kept and pending tools will not be applied.')]
     if nums is None:
         return []
     if not nums:
@@ -1281,9 +1443,12 @@ def act_rows(items, d, init=False, solve=''):
         cls, word = TAG[adv(i)]
         word = L(*word)
         p = E(i.get('detail') or i.get('why') or '')
+        steps = i.get('steps') if init and adv(i) == 'self' else None
+        instructions = ('<ol class="steps">' + ''.join(
+            f'<li><span>{cmd_html(step.strip())}</span></li>' for step in steps) + '</ol>') if steps else ''
         risk = f'<p class="risk">{ico("alert")}{E(i["risk"])}</p>' if i.get('risk') else ''
         out.append(f'<div class="act" id="todo-{E(str(i.get("no", "")))}"><div><h4><span class="no">{L("第 ", "Item ")}{E(str(i.get("no", "")))}{L(" 项", "")}</span>{E(i.get("what", ""))}<span class="tag {cls}">{word}</span></h4>'
-                   + (f'<p>{p}</p>' if p else '') + f'{risk}{solve}</div><div class="gain">{gain(i, d, init)}</div></div>')
+                   + (f'<p>{p}</p>' if p else '') + f'{instructions}{risk}{solve}</div><div class="gain">{gain(i, d, init)}</div></div>')
     return ''.join(out)
 
 def benefit(d):
@@ -1392,12 +1557,11 @@ LATER = ('ctx', 'compact', 'hit', 'breaks', 'sub')   # 要用一段时间才看�
 RECHECK_DAYS = 7
 
 def recheck_due(d):
-    """改后报告的时间段里还混着改之前的会话时，返回复查日期（改前报告那天 + 7 天）；否则 None。"""
+    """即时报告保留七天后主动复查的入口。"""
     bg = d.get('before_generated')
-    if not bg or d.get('recheck') or not any(r.get('before') is not None for r in d['rows']):
+    if not bg or d.get('recheck'):
         return None
-    b0 = datetime.strptime(bg[:10], '%Y-%m-%d').date()
-    return b0 + timedelta(days=RECHECK_DAYS) if loc(d['since']).date() < b0 else None
+    return loc(d['recheck_from']).date() + timedelta(days=RECHECK_DAYS)
 
 def pend_html(d, pend, due):
     """待复查：定时任务样式，写日期、怎么复查、复查哪几项（改前的数和基准值）。"""
@@ -1418,7 +1582,7 @@ def compare(d):
     body = []
     for r in d['rows']:
         b, v = r.get('before'), r.get('value')
-        if r['key'] in d.get('_pend', ()) or b is None or v is None or abs(v - b) < max(abs(b) * 0.01, 0.5):
+        if r.get('observation_only') or r['key'] in d.get('_pend', ()) or b is None or v is None or abs(v - b) < max(abs(b) * 0.01, 0.5):
             continue
         lo = L('少', '−') if v < b else L('多', '+')
         if r['key'] in ('base', 'ctx', 'memory') and b:
@@ -1430,19 +1594,22 @@ def compare(d):
         good = (v < b) != (r['key'] == 'hit')
         body.append(f'<tr><td>{E(r["okt"])}</td><td class="num">{E(r.get("before_text") or "")}</td><td class="num"><b>{E(r["text"])}</b></td>'
                     f'<td class="num {"t-ok" if good else "t-bad"}">{E(ch)}</td></tr>')
+    detail = '<p>' + E(d['retest']['detail']) + '</p>' if d.get('retest') else ''
     if not body:
-        return '<p>' + L('主要数字都还没变：改动要新开会话后才看得出。', 'The main numbers have not changed yet. Changes show only in new sessions.') + '</p>'
-    return (f'<div class="tw"><table class="tb"><thead><tr><th>{L("项目", "Item")}</th><th>{L("改前", "Before")}</th><th>{L("现在", "Now")}</th>'
+        return detail
+    return detail + (f'<div class="tw"><table class="tb"><thead><tr><th>{L("项目", "Item")}</th><th>{L("改前", "Before")}</th><th>{L("现在", "Now")}</th>'
             f'<th>{L("变化", "Change")}</th></tr></thead><tbody>'
             + ''.join(body) + '</tbody></table></div>'
             f'<p class="note">{L("改前那份报告出于 ", "The before report was made on ")}{E(d.get("before_generated") or "")}{L("。", ".")}</p>')
 
 def score_html(d):
-    """体检分卡片：放在前言和分页之间，体检、复查、只看数据都有。没有会话日志就不出。"""
+    """用量分卡片：只放在用量区，体检、复查、只看数据都有。没有会话日志就不出。"""
     sc, sb = d.get('score'), d.get('score_before')
+    if d.get('retest') and d['retest']['status'] != 'measured':
+        sb = None
     if not sc:
         return ''
-    SN = L('体检分', 'Score')
+    SN = L('用量分', 'Usage score')
     if sc['n'] < SCORE_MIN:
         b = L(f'改前 {sb["v"]} 分 {grade(sb["v"])[2]} {grade(sb["v"])[1]}。', f'Before: {sb["v"]} {grade(sb["v"])[2]} {grade(sb["v"])[1]}. ') if sb else ''
         why = L('改后新开的会话', 'Sessions started after the changes have') if sb else L('这段时间', 'This period has')
@@ -1479,7 +1646,7 @@ def score_html(d):
         cmp_ = (f'<p class="sc-cmp">{L("改前", "Before")} <b class="num">{sb["v"]}</b> {gb[2]} {E(gb[1])} → {L("现在", "now")} <b class="num">{v}</b> {g[2]} {E(g[1])}'
                 f'<span class="{"t-ok" if dv > 0 else "t-bad" if dv < 0 else "muted"}">{L("（", " (")}{ch}{L("）", ")")}</span></p>')
     rb, rc = sc['ref']
-    note = (L(f'体检分 = 100 − 超出基准值的 token 占比。每条消息只算超出的部分：开会话先读超出 {TOK(rb)}，或整条超出 {TOK(rc)}，取多的那个。',
+    note = (L(f'用量分 = 100 − 超出基准值的 token 占比。每条消息只算超出的部分：开会话先读超出 {TOK(rb)}，或整条超出 {TOK(rc)}，取多的那个。',
               f'Score = 100 − the share of tokens above the baseline. Each message counts only the part above it: the session-start load above {TOK(rb)}, '
               f'or the whole message above {TOK(rc)}, whichever is larger. ')
             + (L(f'只算改后新开的会话，共 {TOK(sc["n"])} 条消息。', f'Only sessions started after the changes: {TOK(sc["n"])} messages.') if sb
@@ -1488,7 +1655,7 @@ def score_html(d):
         note += L('消息少于 300 条，分数只当参考。', ' Fewer than 300 messages, so use the score only as a rough guide.')
     return (f'<section class="card score {g[3]}" aria-label="{SN}"><div class="sc-num"><small>{SN}</small><b class="num">{v}</b><span>/ 100</span></div>'
             f'<div class="sc-body"><p class="sc-head"><span class="sc-badge">{g[2]} {E(g[1])}</span><span>{E(mean)}</span></p>'
-            f'{cmp_}{scale}{why}' + ('' if d.get('mode') == 'data' else f'<p class="sc-adv">{E(score_advice(sc))}</p>')   # 只看数据不给建议
+            f'{cmp_}{scale}{why}' + ('' if d.get('mode') == 'data' or d.get('before_path') else f'<p class="sc-adv">{E(score_advice(sc))}</p>')   # 只看数据不给建议
             + f'<p class="note">{E(note)}</p></div></section>')
 
 def stats_sec(d, sec):
@@ -1524,11 +1691,18 @@ def stats_sec(d, sec):
     return s + '</section>'
 
 
+def append_tool_reviews(S, sec, d):
+    if d.get('tool_reviews'):
+        S.append(sec(L('低频工具核对', 'Low-use tool review')))
+        for review in d['tool_reviews']:
+            S.append('<div class="card panel"><p>' + E(review['line']) + '</p></div>')
+        S.append('</section>')
+
 def tab1_check(d):
     sec = Sec()
     rows, plan = d['rows'], d.get('plan') or {}
     items, notes = plan.get('items', []), plan.get('notes') or {}
-    before = any(r.get('before') is not None for r in rows)
+    before = bool(d.get('retest'))
     cards = sorted([r for r in rows if r['flag'] in CARD], key=lambda r: SEV[r['flag']][3])
     rest = [r for r in rows if r['flag'] not in CARD]
     if not cards:   # 都正常：几项主要的照样画卡
@@ -1543,19 +1717,27 @@ def tab1_check(d):
         d['_pend'] = [r['key'] for r in pend]
         d['_due'] = due.isoformat()
     if before:
-        b = next((r for r in rows if r['key'] == 'base'), {})
-        if b.get('before') and b.get('value'):
-            ch = (1 - b['value'] / b['before']) * 100
-            text = L(f'改后复查：每次开会话先读 {TOK(b["before"])} → <b class="num">{TOK(b["value"])}</b> token',
-                     f'Recheck: session-start load {TOK(b["before"])} → <b class="num">{TOK(b["value"])}</b> tokens') + (
-                L('（不变）。改动要新开会话后才看得出。', ' (no change). Changes show only in new sessions. ') if abs(ch) < 0.5
-                else L(f'（{"少" if ch > 0 else "多"} <b class="num">{abs(ch):.0f}%</b>）。', f' ({"−" if ch > 0 else "+"}<b class="num">{abs(ch):.0f}%</b>). '))
-        else:
-            text = L('改后复查。', 'Recheck. ')
+        text = E(d['retest']['summary'])
         if pend:
             text += L(f'另有 {len(pend)} 项要用一段时间才看得出，<b>{due:%m-%d}</b> 后复查。',
                       f'{len(pend)} more items need some time to show; recheck after <b>{due:%m-%d}</b>.')
     S = ['']
+    if d.get('behavior'):
+        S.append(sec(L('后续实际任务', 'Subsequent real tasks')))
+        S.append('<div class="card panel">' + ''.join('<p>' + E(line) + '</p>' for line in d['behavior']['lines']) + '</div></section>')
+    if d.get('verification'):
+        v = d['verification']
+        S.append(sec(L('关键规则核对', 'Key rule checks')))
+        for block in (d.get('sampling'), v.get('overhead'), v.get('simulation_overhead')):
+            if block:
+                S.append('<p>' + E(block['line']) + '</p>')
+        for row in v['rows']:
+            S.append('<div class="card panel"><p><b>' + E(row['line']) + '</b></p><p>' + E(row['criteria']) + '</p></div>')
+        S.append('</section>')
+        if not before:
+            d['_intro'] = intro(d, 'check', E(v['title']))
+            return ''.join(S)
+    append_tool_reviews(S, sec, d)
     S.append(stats_sec(d, sec))
     fixes, causes = plan.get('fixes') or {}, plan.get('causes') or {}
     probs = [] if before else [r for r in cards if r['flag'] in BAD + ('na', 'fixed')]
@@ -1578,12 +1760,11 @@ def tab1_check(d):
         if bt:
             S.append(sec(L('收益', 'Savings'))
                      + f'<div class="card result">{bt}</div></section>')
-        nums = exec_nos(todos)
-        d['exec_nos'] = nums
-        d['confirm_nos'] = [t['no'] for t in todos if todo_type(t) == 'confirm']
-        d['todo_rows'] = todo_rows(todos, d)
-        if nums:
+        record_todos(todos, d)
+        if d['exec_nos']:
             S.append(cta())
+    elif any(r['state'] == 'pending' for r in d.get('tool_reviews', [])):
+        S.append(sec(L('下一步', 'Next step')) + '<div class="card panel"><p>' + E(next_lines(d)[0]) + '</p></div></section>')
     else:
         S.append(sec(L('下一步', 'Next step')) + '<div class="card panel"><p>'
                  + L('这次不用改。建议 <b>30 天后</b>再体检一次。加了新的 MCP、技能或规则后，也可以马上体检。',
@@ -1598,6 +1779,9 @@ def tab1_check(d):
                           f'If you do everything, each message rereads about <b class="num">{gain_[0]:.0f}%</b> less; to-do {gain_[1]} saves the most.')
         else:
             text = L(f'查了 {len(rows)} 项，都正常，<b>这次不用改</b>。', f'Checked {len(rows)} items. All normal: <b>nothing to change this time</b>.')
+    if not before and d.get('tool_reviews') and not probs:
+        text = L(f'工具核对 {len(d["tool_reviews"])} 项，待做 {len(todos)} 项。',
+                 f'Tools reviewed: {len(d["tool_reviews"])}. To-dos: {len(todos)}.')
     d['_intro'] = intro(d, 'recheck' if before else 'check', text)
     return ''.join(S)
 
@@ -1607,12 +1791,15 @@ def tab1_init(d):
     items = plan.get('items', [])
     drafts = plan.get('drafts') or []
     add = init_add(plan)
-    est = plan.get('estimate')
+    estimate = d['predict']['ok']
+    est, cut = estimate['base_after'], estimate['base_cut']
     src = ''
-    if not est and me.get('base'):
-        est, src = me['base'] + add, L(f'现在实测 {TOK(me["base"])}，加上新写的约 {TOK(add)}。', f'Measured now: {TOK(me["base"])}, plus about {TOK(add)} for the new text. ')
-    elif not est and d['agent'] == 'claude':
-        est, src = 18006 + add, L(f'空配置实测 18,006，加上新写的约 {TOK(add)}。', f'Measured with an empty setup: 18,006, plus about {TOK(add)} for the new text. ')
+    if est and (not plan.get('estimate') or d.get('tool_reviews')):
+        src = (L(f'现在实测 {TOK(me["base"])}。', f'Measured now: {TOK(me["base"])}. ') if me.get('base')
+               else L('空配置实测 18,006。', 'Measured with an empty setup: 18,006. '))
+        src += L(f'草稿增加约 {TOK(add)}。', f'Drafts add about {TOK(add)}. ')
+        if cut:
+            src += L(f'同时执行推荐项预计减少 {TOK(cut)}。', f'Applying recommended changes saves about {TOK(cut)}. ')
     flag = None if not est else 'great' if est < 15000 else tier(est, 30000)
     names = J(x.get('name', '') for x in drafts) or L('规则文件', 'the rule file')
     text = L(f'起草了 {E(names)}，约 <b class="num">{TOK(add)}</b> token。', f'Drafted {E(names)}, about <b class="num">{TOK(add)}</b> tokens. ')
@@ -1620,19 +1807,24 @@ def tab1_init(d):
         text += L(f'写完后，每次开会话预计先读约 <b class="num">{TOK(est)}</b> token，{L(*BASE_WORD[flag])}。',
                   f'After writing, each session should start with about <b class="num">{TOK(est)}</b> tokens, {L(*BASE_WORD[flag])}.')
     S, d['_intro'] = [''], intro(d, 'init', text)
+    append_tool_reviews(S, sec, d)
+    record_todos([dict(kind='file', no=i['no'], item=i) for i in items], d)
     s = sec(L('这次做什么', 'What this does')) + (acts(items, d, init=True) if items else '')
     for x in drafts:
         s += (f'<div class="card panel"><div class="ph"><h3>{E(x.get("name", ""))}{L(" 草稿", " draft")}</h3>'
               + (f'<span class="muted">{L("约", "about")} {TOK(draft_tok(x))} token</span>' if draft_tok(x) else '') + f'</div><pre class="draft">{E(x.get("text", ""))}</pre></div>')
     if plan.get('left_out'):
         s += f'<div class="card panel"><h3 class="h3">{L("没写进去的", "Left out")}</h3><ul class="dots">' + ''.join(f'<li>{E(t)}</li>' for t in plan['left_out']) + '</ul></div>'
+    if plan.get('checked'):
+        s += oklist([], plan['checked'])
     S.append(s + '</section>')
     if est:
         r = row('est', L('开会话先读（预计）', 'Loaded at session start (estimate)'), L('开会话先读（预计）', 'Loaded at session start (estimate)'), est,
                 L(f'约 {TOK(est)}', f'about {TOK(est)}'), src + L('用一两周后再体检，看实际数。', 'Run a checkup after a week or two to see the real number.'), flag,
                 30000, '≤ 30,000', L('基准值', 'Baseline'), now=L('预计', 'Estimate'))
         S.append(sec(L('写完后，开会话先读多少', 'Session-start load after writing')) + card(r) + '</section>')
-    S.append(cta())
+    if d['exec_nos']:
+        S.append(cta())
     return ''.join(S)
 
 # ---------- 数据分析页 ----------
@@ -1779,16 +1971,16 @@ def page(d, mode):
     else:
         small = {'init': L('这次要写的文件', 'Files to write'),
                  'check': L('分析、待做、收益', 'Analysis, to-dos, savings') if any(r['flag'] in BAD for r in d['rows']) else L('检查结果', 'Check results')}[mode]
-        if any(r.get('before') is not None for r in d['rows']):
+        if d.get('retest'):
             small = L('改前改后', 'Before and after')
         t1 = tab1_init(d) if mode == 'init' else tab1_check(d)
         T1, T2 = L('体检结论', 'Checkup'), L('数据分析', 'Usage data')
         go = f'<em class="go"><i class="on">{L("正在看", "Viewing")}</i><i class="off">{L("点击查看", "Open")}{ico("arrow")}</i></em>'
-        body = (head + d.pop('_intro', '') + (score_html(d) if mode != 'init' else '')
+        body = (head + d.pop('_intro', '')
                 + f'<input type="radio" name="tab" id="t1" checked aria-label="{T1}"><input type="radio" name="tab" id="t2" aria-label="{T2}">'
                 f'<div class="tabs"><label for="t1">{ico("clip")}<span><b>{T1}</b><small>{E(small)}</small></span>{go}</label>'
                 f'<label for="t2">{ico("chart")}<span><b>{T2}</b><small>{L("按天、小时、模型、子代理的用量", "Usage by day, hour, model and subagent")}</small></span>{go}</label></div>'
-                f'<div class="tp1">{t1}</div><div class="tp2">{tab2(d)}</div>')
+                f'<div class="tp1">{t1}</div><div class="tp2">{score_html(d)}{tab2(d)}</div>')
     title = (L('Token 体检', 'Token Checkup') if mode != 'data' else L('用量数据', 'Usage data')) + f' · {d["project"]}'
     return (f'<!doctype html><html lang="{L("zh-CN", "en")}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
             f'<title>{E(title)}</title><link rel="icon" href="{FAVICON}"><style>{CSS}</style></head><body>{ICONS}<div class="wrap">{body}'
@@ -2145,28 +2337,29 @@ def conclusion(d, mode, opened, out_txt):
         add = init_add(plan)
         names = J(x.get('name', '') for x in plan.get('drafts') or []) or L('规则文件', 'the rule file')
         parts = [L('新项目', 'New project'), L(f'起草 {names} 约 {add:,} token', f'drafted {names}, about {add:,} tokens')]
-        est = next((r for r in rows if r['key'] == 'base'), {}).get('value')
-        est = plan.get('estimate') or ((est or 0) + add if est else (18006 + add if d['agent'] == 'claude' else None))
+        est = d['predict']['ok']['base_after']
+        if d['predict']['ok']['base_cut']:
+            parts.append(L('含推荐项预计节省 ' + TOK(d['predict']['ok']['base_cut']) + ' token',
+                           'includes estimated savings of ' + TOK(d['predict']['ok']['base_cut']) + ' tokens'))
         if est:
             parts.append(L(f'写完后每次开会话预计先读约 {round(est):,} token', f'each session should then start with about {round(est):,} tokens'))
         return f"**📌 {' · '.join(parts)}**", line2
-    if any(r.get('before') is not None for r in rows):
-        parts = [L('改后复查', 'Recheck')] + score_part(d)
-        if base.get('before') and base.get('value'):
-            ch = (1 - base['value'] / base['before']) * 100
-            parts.append(L(f"每次开会话先读 {round(base['before']):,} → {round(base['value']):,} token", f"session start {round(base['before']):,} → {round(base['value']):,} tokens")
-                         + (L('（不变）', ' (no change)') if abs(ch) < 0.5 else L('（', ' (') + f"{'🟢 ⬇️' if ch > 0 else '🔴 ⬆️'} {abs(ch):.0f}%" + L('）', ')')))
-        if d.get('_due'):
-            parts.append(L(f"{len(d.get('_pend') or [])} 项 {d['_due'][5:]} 后复查", f"{PL(len(d.get('_pend') or []), 'item', 'items')} to recheck after {d['_due'][5:]}"))
-        return f"**📌 {' · '.join(parts)}**", line2
+    if d.get('retest'):
+        return '**📌 ' + d['retest']['summary'] + '**', line2
+    if d.get('verification'):
+        return '**📌 ' + d['verification']['title'] + '**', line2
     sev = Counter(SEV[r['flag']][3] for r in rows if r['flag'] in BAD)   # 按排序号数，严重在前
     word = {0: SEV_W['s3'], 1: SEV_W['s2'], 1.5: SEV_W['sm']}
     pr = d['predict']
-    parts = [case_text('stale' if d.get('stale') else d['case'])[0]] + score_part(d)
+    parts = [case_text('stale' if d.get('stale') else d['case'])[0]]
     parts.append(' · '.join(L(f'{word[k][0]} {v} 项', PL(v, word[k][1].lower() + ' problem', word[k][1].lower() + ' problems')) for k, v in sorted(sev.items())) if sev
                  else L('没有严重、中等问题', 'no severe or moderate problems'))
     nt = len(d.get('todo_rows') or [])
-    parts.append(L(f'待做 {nt} 项', PL(nt, 'to-do', 'to-dos')) if nt else L('这次不用改', 'nothing to change'))
+    pending_tools = sum(r['state'] == 'pending' for r in d.get('tool_reviews', []))
+    if pending_tools:
+        parts.append(L(f'工具待确认 {pending_tools} 项', f'Tools pending review: {pending_tools}'))
+    if nt or not pending_tools:
+        parts.append(L(f'待做 {nt} 项', PL(nt, 'to-do', 'to-dos')) if nt else L('这次不用改', 'nothing to change'))
     if base.get('value'):
         t = L(f"每次开会话先读 {round(base['value']):,}", f"session start {round(base['value']):,}")
         e = pr['ok']
@@ -2178,22 +2371,24 @@ def conclusion(d, mode, opened, out_txt):
     return f"**📌 {' · '.join(parts)}**", line2
 
 def score_part(d):
-    """终端结论里的体检分一段；复查时写改前 → 现在。"""
+    """终端用量区的评分；复查时写改前 → 现在。"""
     sc, sb = d.get('score'), d.get('score_before')
+    if d.get('retest') and d['retest']['status'] != 'measured':
+        sb = None
     if not sc:
         if d.get('recheck'):
             return [L('改后没有可评分的新会话', 'No new sessions to score after the changes')]
         return []
-    g = grade(sc['v'])
     if sc['n'] < SCORE_MIN:
-        return [L(f"体检分：改后新开的会话只有 {sc['n']} 条消息，还打不了分（改前 {sb['v']}）", f"score: only {sc['n']} messages in sessions started after the changes, too few to score (before {sb['v']})") if sb
-                else L(f"体检分：只有 {sc['n']} 条消息，还打不了分", f"score: only {sc['n']} messages, too few to score")]
+        return [L(f"用量分：改后新开的会话只有 {sc['n']} 条消息，还打不了分（改前 {sb['v']}）", f"score: only {sc['n']} messages in sessions started after the changes, too few to score (before {sb['v']})") if sb
+                else L(f"用量分：只有 {sc['n']} 条消息，还打不了分", f"score: only {sc['n']} messages, too few to score")]
+    g = grade(sc['v'])
     caveat = L('（仅供参考）', ' (rough guide only)') if sc['n'] < SCORE_FEW else ''
     if sb:
         dv = sc['v'] - sb['v']
-        return [L('体检分', 'score') + f" {sb['v']} → {sc['v']} {g[2]} {g[1]}"
+        return [L('用量分', 'score') + f" {sb['v']} → {sc['v']} {g[2]} {g[1]}"
                 + (L('（没变）', ' (no change)') if not dv else L('（', ' (') + f"{'🟢 ⬆️' if dv > 0 else '🔴 ⬇️'} " + L(f'{abs(dv)} 分', f'{abs(dv)} points') + L('）', ')')) + caveat]
-    return [L('体检分', 'score') + f" {sc['v']} {g[2]} {g[1]}" + caveat]
+    return [L('用量分', 'score') + f" {sc['v']} {g[2]} {g[1]}" + caveat]
 
 def gain_txt(i, d):
     """终端“省多少”一格。"""
@@ -2212,7 +2407,7 @@ def when(s, end=False):
     if re.fullmatch(r'\d{4}-\d{2}-\d{2}', s):
         t = datetime.strptime(s, '%Y-%m-%d').replace(tzinfo=LTZ) + (timedelta(days=1) if end else timedelta())
         return t.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')
-    return P(s).astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S') if re.search(r'[+-]\d\d:?\d\d$|Z$', s) else s
+    return P(s).astimezone(timezone.utc).replace(tzinfo=None).isoformat()
 
 def matching_report(path, root, agent):
     """按真实目录和 Agent 核对报告。旧版没有 lang，不能靠文件名或显示名判断。"""
@@ -2226,13 +2421,15 @@ def matching_report(path, root, agent):
         datetime.strptime(d['generated'], '%Y-%m-%d %H:%M')
         if P(d['since']) >= P(d['to']) or not isinstance(d.get('rows'), list) or not d['rows']:
             return None
+        if 'sampling' in d and not isinstance(d['sampling'], dict):
+            return None
         if not all(isinstance(row, dict) and isinstance(row.get('key'), str) for row in d['rows']):
             return None
         return d
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
-def find_recheck(root, agent):
+def find_recheck(root, agent, batch=None):
     """按改后报告生成时间选取最新有效的一对报告，跳过损坏或指向其他项目的记录。"""
     latest = None
     for path in glob.glob(os.path.expanduser('~/.local/state/context-rx/reports/*.json')):
@@ -2250,11 +2447,28 @@ def find_recheck(root, agent):
             start = P(after.get('recheck_from') or after['to']).astimezone(timezone.utc)
             if start < P(before['to']):
                 continue
-            key = (after['generated'], start)
-        except (ValueError, TypeError, AttributeError):
+            base = (before.get('verification') or {}).get('baseline')
+            old = after.get('verification') or {}
+            if before.get('retest') or after.get('recheck') or old.get('baseline') != base:
+                continue
+            if batch is not None and (not base or base['batch'] != batch):
+                continue
+            if base is not None:
+                verification.validate(base, root, agent)
+                previous = old.get('followup')
+                if previous is not None:
+                    verification.validate(previous, root, agent, base['rules'])
+                    if previous['batch'] != base['batch']:
+                        continue
+                boundary, end = after['retest']['after_window']
+                if (P(end) != P(after['to']) or (boundary and not P(boundary) == start < P(end))
+                        or (boundary and P(after['since']) != start)):
+                    continue
+            key = (after['generated'], start, P(after['to']))
+        except (ValueError, TypeError, AttributeError, KeyError, OverflowError, IndexError):
             continue
         if latest is None or key > latest[0]:
-            latest = (key, original, before, start.strftime('%Y-%m-%dT%H:%M:%S'))
+            latest = (key, original, before, start.replace(tzinfo=None).isoformat(), path, after)
     return latest[1:] if latest else None
 
 def main():
@@ -2268,7 +2482,12 @@ def main():
     ap.add_argument('--init', action='store_true', help='初始化版：待做清单里带 drafts（草稿）')
     ap.add_argument('--data-only', action='store_true', help='只出数据分析页')
     ap.add_argument('--before', help='改前那份报告的 JSON（改完后再出报告时用）')
+    ap.add_argument('--rules', help='改前判据与证据，或改后同题证据（JSON 文件，- 表示标准输入）')
+    ap.add_argument('--changed-at', help='本批改动完成时间（带时区的 ISO 时间，与 --before 同用）')
     ap.add_argument('--recheck', action='store_true', help='复查当前项目、当前 Agent 最新一组匹配的报告')
+    ap.add_argument('--batch', help='复查指定的 14 位 UTC 批次')
+    ap.add_argument('--behavior', help='复查实际任务记录（JSON 文件，- 表示标准输入）')
+    ap.add_argument('--show-scope', action='store_true', help='只列出复查批次及规则，不生成报告')
     ap.add_argument('--out', help='报告路径（.html），同名 .json 一起写')
     ap.add_argument('--days', type=int, default=30)
     ap.add_argument('--from', dest='frm', help='起始：日期（本机时区）或 UTC 时间；给了就不用 --days')
@@ -2281,23 +2500,98 @@ def main():
     mode = 'data' if a.data_only else 'init' if a.init else 'check'
     root = os.path.realpath(a.project)
     before = None
+    changed = None
+    pending_path = None
+    evidence = None
+    tasks = None
+    if (a.batch is not None or a.behavior is not None or a.show_scope) and not a.recheck:
+        ap.error(L('批次、取证范围和实际任务仅用于复查。', 'Use batch, scope and task evidence only with --recheck.'))
+    if a.show_scope and (a.behavior is not None or a.out or a.open):
+        ap.error(L('查看范围时不传证据或生成报告。', 'Scope inspection cannot accept evidence or generate reports.'))
+    if a.behavior is not None:
+        try:
+            if a.behavior == '-':
+                tasks = json.load(sys.stdin, object_pairs_hook=verification.unique_fields)
+            else:
+                with open(a.behavior, encoding='utf-8') as fh:
+                    tasks = json.load(fh, object_pairs_hook=verification.unique_fields)
+            if not isinstance(tasks, dict) or not tasks.get('batch') or a.batch not in (None, tasks['batch']):
+                raise ValueError
+            a.batch = tasks['batch']
+        except (ValueError, OSError, RecursionError):
+            ap.error(L('请核对实际任务文件和指定批次。', 'Check task evidence and batch.'))
+    if a.batch is not None and (not isinstance(a.batch, str) or not re.fullmatch('[0-9]{14}', a.batch)):
+        ap.error(L('批次须为 14 位 UTC 时间。', 'Use a 14-digit UTC batch.'))
+    if a.rules:
+        if a.recheck or mode != 'check' or a.plan:
+            ap.error(L('规则核对须单独生成基线或与 --before 同用。', 'Use --rules alone or with --before.'))
+        try:
+            if a.rules == '-':
+                evidence = json.load(sys.stdin, object_pairs_hook=verification.unique_fields)
+            else:
+                with open(a.rules, encoding='utf-8') as fh:
+                    evidence = json.load(fh, object_pairs_hook=verification.unique_fields)
+            if not isinstance(evidence, dict):
+                raise ValueError
+        except (ValueError, OSError, RecursionError):
+            ap.error(L('无法读取规则证据。', 'Cannot read rule evidence.'))
+    if a.before and (mode != 'check' or a.plan):
+        ap.error(L('改后报告不能混用方案、初始化或纯数据模式。', 'Do not combine --before with a plan, init or data-only mode.'))
+    if a.changed_at is not None:
+        if not a.before or a.frm or a.recheck:
+            ap.error(L('--changed-at 只与即时 --before 同用，不与 --from 混用。',
+                       'Use --changed-at with --before only, without --from.'))
+        try:
+            stamp = ur.ts(a.changed_at)
+            if stamp.tzinfo is None or 'T' not in a.changed_at:
+                raise ValueError
+            changed = stamp.astimezone(timezone.utc).replace(tzinfo=None).isoformat()
+        except (ValueError, OverflowError):
+            ap.error(L('完成时间须带时区，例如 2026-12-19T10:00:00Z。', 'Include a timezone, e.g. 2026-12-19T10:00:00Z.'))
     if a.recheck:
         if a.before or a.frm or a.plan or mode != 'check':
             ap.error(L('--recheck 不能和 --before、--from、--plan、--init 或 --data-only 合用',
                        'Do not combine --recheck with --before, --from, --plan, --init or --data-only'))
-        pair = find_recheck(root, a.agent)
+        pair = find_recheck(root, a.agent, a.batch)
         if not pair:
             ap.exit(3, L('没有匹配本项目和当前 Agent 的待复查报告，请按定期体检处理。\n',
                          'No pending recheck for this project and agent. Run a regular checkup.\n'))
-        a.before, before, a.frm = pair
+        a.before, before, a.frm, pending_path, pending = pair
+        if a.show_scope:
+            base = (before.get('verification') or {}).get('baseline')
+            print(json.dumps(behavior.scope(base, pending), ensure_ascii=False))
+            return
     elif a.before:
         before = matching_report(a.before, root, a.agent)
         if not before:
             ap.error(L('改前报告无效，或项目、Agent 不匹配。', 'Invalid before report or mismatched project or agent.'))
-    now = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')
-    to = when(a.to, end=True) if a.to else now
-    since = when(a.frm) if a.frm else (P(to) - timedelta(days=a.days)).strftime('%Y-%m-%dT%H:%M:%S')
-    if since >= to:
+    # 写入完成与即时核对可能在同一秒，保留与 --changed-at 相同的精度。
+    now = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+    try:
+        to = when(a.to, end=True) if a.to else now
+        since = when(a.frm) if a.frm else (P(to) - timedelta(days=a.days)).isoformat()
+    except (ValueError, OverflowError):
+        ap.error(L('请核对报告窗口起止时间。', 'Check the report window dates.'))
+    immediate = bool(before and not a.recheck)
+    if changed:
+        if not P(before['to']) <= P(changed) < P(to):
+            ap.error(L('改动完成时间须在改前窗口结束后、改后窗口结束前。', 'Change time must fall between the two window ends.'))
+        since = changed
+    # 规则基线及相应即时复测只量本批固定首句。旧报告和延迟复查保留原有日常统计。
+    baseline = bool(a.rules and not before)
+    fixed = baseline or (immediate and (before.get('sampling') or {}).get('mode') == 'fixed')
+    if baseline:
+        try:
+            batch = evidence['batch']
+            if not isinstance(batch, str) or not re.fullmatch('[0-9]{14}', batch):
+                raise ValueError
+            start = datetime.strptime(batch, '%Y%m%d%H%M%S').isoformat()
+            since = max(since, start)
+            if P(since) >= P(to):
+                raise ValueError
+        except (KeyError, ValueError):
+            ap.error(L('核对批次 UTC 起点和结束时间。', 'Check the UTC batch start and window end.'))
+    if P(since) >= P(to):
         sys.exit(L('起始时间要早于结束时间', '--from must be earlier than --to'))
     days = max(round((P(to) - P(since)).total_seconds() / 86400), 1)
     plan = None
@@ -2306,20 +2600,51 @@ def main():
         numbers = [str(item.get('no', '')) for item in plan.get('items', [])]
         if len(set(numbers)) != len(numbers) or any(not re.fullmatch('[1-9][0-9]*', n) for n in numbers):
             ap.error(L('清单编号必须是互不重复的正整数。', 'Use unique positive integers for item numbers.'))
-    dropped = drop_small(plan) if mode == 'check' else []
+    reviews = []
+    if mode in ('check', 'init') and plan:
+        try:
+            reviews = tool_review.review(plan, a.agent, root, P(to).replace(tzinfo=None), ur, verification, L, MIN_SAVE)
+        except (TypeError, ValueError, OverflowError):
+            ap.error(L('工具核对字段无效。请检查名称、范围和脱敏证据。', 'Invalid tool review. Check name, scope and redacted evidence.'))
+    dropped = drop_small(plan) if mode in ('check', 'init') else []
     stale = False
+
+    controlled = bool(before or a.rules)
+
+    def eligible(s):
+        if immediate and not changed:
+            return False
+        if not isinstance(s.get('cwd'), str) or not os.path.isabs(s['cwd']) or not ur.under(os.path.realpath(s['cwd']), root):
+            return False
+        if not started_since(s, since) or not P(since) < P(s['start']) < P(to):
+            return False
+        s['profile'] = startup_profile(s['path'], a.agent)
+        if s['profile'].get('exclude'):
+            return False
+        if fixed and (not s['profile'].get('prompt') or os.path.realpath(s['cwd']) != root):
+            return False
+        if not ur.startup_in_window(s['start'], s['base_at'], since, to):
+            s['profile']['cached'] = None
+            if a.agent == 'claude':
+                return any(in_window(q['t'], since, to) for q in ur.load_reqs(s['path']))
+        return True
+
     if a.agent == 'claude':
-        files = claude_project_files(root)
-        if a.recheck:
-            files = [f for f in files if (ur.session_meta(f).get('start') or '') >= since]
+        metas = ur.claude_project_metas(root)
+        files = list(metas)
+        samples = [dict(meta, path=f) for f, meta in metas.items()]
+        if controlled:
+            samples = [s for s in samples if eligible(s)]
+            files = [s['path'] for s in samples]
         m = claude_measure(files, since, to) if files else None   # 只看数据也要量：前言的会话数、消息数从这里来（34.1 及以前漏了，前言总写“还没有”）
-        if m and not m['requests'] and not a.frm and not a.to:
+        if not before and m and not m['requests'] and not a.frm and not a.to and not a.rules:
             last = max((q['t'] for f in files for q in ur.load_reqs(f) if q['t'] < to), default=None)
             if last:
                 stale = True
                 to = (P(last).astimezone(timezone.utc) + timedelta(seconds=1)).strftime('%Y-%m-%dT%H:%M:%S')
                 since = (P(to) - timedelta(days=a.days)).strftime('%Y-%m-%dT%H:%M:%S')
                 m = claude_measure(files, since, to)
+        sample = startup_sample(samples, m, a.agent, root, since, to, controlled)
         A = claude_analysis(files, since, to) if files else None
         if mode == 'data':
             d = build('claude', root, since, to, m, case_of(m), None, None, days, A)
@@ -2330,23 +2655,56 @@ def main():
     else:
         groups = codex_groups(since, to)
         mine = [s for cwd, ss in groups.items() if ur.under(cwd, root) for s in ss]
-        if a.recheck:
-            mine = [s for s in mine if started_since(s, since)]
+        if controlled:
+            mine = [s for s in mine if eligible(s)]
         m = codex_measure(mine) if mine else None
+        sample = startup_sample(mine, m, a.agent, root, since, to, controlled)
         A = codex_analysis(mine, since, to) if mine else None
         ab, chain = codex_static(root)
         d = build('codex', root, since, to, m, case_of(m), plan, before, days, A, agents_bytes=ab, chain=chain)
+    if reviews:
+        d.update(tool_reviews=reviews, exec_nos=[])
+    if mode == 'init':
+        # 全部草稿加对应范围内的节省。工具核对可能移除原清单项，不沿用旧的总估算。
+        draft = plan or {}
+        add = init_add(draft)
+        base = d['measure'].get('base') or (18006 if a.agent == 'claude' else None)
+        if reviews:
+            draft.pop('estimate', None)
+        for scope in ('ok', 'all'):
+            effect_ = d['predict'][scope]
+            projected = base + add - effect_['base_cut'] if base else None
+            effect_['base_after'] = draft.get('estimate') or (projected if projected and projected > 0 else None)
+        for r in d['rows']:
+            if r['key'] == 'base' and 'after' in r:
+                r['after'] = d['predict']['ok']['base_after']
     d['stale'] = stale
     d['mode'] = mode
+    d['startup'] = sample
+    if fixed:
+        m = d['measure']
+        sessions = m.setdefault('sessions', 0)
+        requests = m.setdefault('requests', 0)
+        m.setdefault('base', None)
+        line = L(f'项目根目录固定首句 · {sessions} 个会话 · {requests} 条请求',
+                 f'Fixed opening in project root · {sessions} sessions · {requests} requests')
+        if not before:
+            line += f' · UTC {since} – {to}'
+            if sample:
+                line += L(' · 首条输入 ', ' · First input ') + TOK(sample['base'])
+                if sample['cached'] is not None:
+                    line += L('，含缓存命中 ', ', including cached input ') + TOK(sample['cached'])
+            else:
+                line += L(' · 未测到改前首条输入', ' · No baseline sample')
+        d['sampling'] = dict(mode='fixed', line=line)
     if mode != 'init':
-        # --recheck 已在计算各项指标前统一过滤会话。即时改后报告只过滤体检分。
-        st = before['to'] if before and not a.recheck else None
-        sc = (score_claude(files, since, to, st) if files else None) if a.agent == 'claude' else (score_codex(mine, since, to, st) if mine else None)
-        d['score'] = sc
+        # 统计和打分复用同一组会话，不能各自选窗口。
+        sc = score_claude(files, since, to) if a.agent == 'claude' else score_codex(mine, since, to)
+        d['score'] = sc if not sc or sc['n'] >= SCORE_MIN else {'v': None, 'n': sc['n']}
         if before and sc:
             sb = before.get('score')
-            if not sb and before.get('since') and before.get('to'):   # 34.1 及以前的报告没打分：按那份报告的时间段从日志补算
-                sb = (score_claude(claude_project_files(root), before['since'], before['to']) if a.agent == 'claude'
+            if 'score' not in before and before.get('since') and before.get('to'):   # 34.1 及以前的报告没打分：按那份报告的时间段从日志补算
+                sb = (score_claude(ur.claude_project_metas(root), before['since'], before['to']) if a.agent == 'claude'
                       else score_codex([s for cwd, ss in codex_groups(before['since'], before['to']).items() if ur.under(cwd, root) for s in ss], before['since'], before['to']))
             d['score_before'] = sb if sb and sb.get('n', 0) >= SCORE_MIN else None
     if a.before:
@@ -2354,18 +2712,99 @@ def main():
         if a.recheck:
             d['recheck'] = True
         else:
-            d['recheck_from'] = now if stale else to
+            d['recheck_from'] = changed or to
+        d['retest'] = retest_result(d, before, since if a.recheck else changed)
+        d['measure'].setdefault('sessions', 0)
+        d['measure'].setdefault('requests', 0)
+        d['measure'].setdefault('base', None)
+        for row in d['rows']:
+            if row['key'] == 'base':
+                # 启动输入只在统一的复测结论中比较，不在卡片里另算一个百分比。
+                row['observation_only'] = True
+                row['desc'] = L('首条请求输入，包含缓存命中。', 'First request input, including cached tokens.')
+    try:
+        if before:
+            base = (before.get('verification') or {}).get('baseline')
+            if base is None:
+                if evidence is not None:
+                    raise ValueError
+                d['retest']['summary'] += L(' · 规则验证结果未知', ' · Rule verification unknown')
+            else:
+                boundary = changed
+                checked_until = None
+                if before.get('retest'):
+                    raise ValueError
+                if a.recheck:
+                    previous = pending.get('verification') or {}
+                    if previous.get('baseline') != base:
+                        raise ValueError
+                    evidence = previous.get('followup')
+                    boundary = pending['retest']['after_window'][0]
+                    checked_until = pending['to']
+                d['verification'] = verification.report(base, evidence, before, d, boundary, L, checked_until)
+                if a.recheck:
+                    d['immediate_path'] = os.path.abspath(pending_path)
+                    if P(d['to']) < P(pending['to']):
+                        ap.error(L('复查截止时间不能早于即时报告。', 'Recheck cannot end before the immediate report.'))
+                    history = d['behavior'] = behavior.evaluate(tasks, base, pending, d, verification, L)
+                    parts = [history['summary'], d['retest']['summary']]
+                    if d['retest']['rules'] == 'pause' and not history['violations']:
+                        parts.reverse()
+                    d['retest']['summary'] = ' · '.join(parts)
+        elif evidence is not None:
+            d['verification'] = verification.report(evidence, None, d, d, None, L)
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError, IndexError):
+        ap.error(L('规则证据无效。核对改前判据、项目、助手、批次、编号及脱敏字段。',
+                   'Invalid rule evidence. Check baseline, project, agent, batch, IDs and redacted fields.'))
     out = a.out or os.path.expanduser(f'~/.local/state/context-rx/reports/{d["project"]}-{a.agent}-{datetime.now().strftime("%Y%m%d-%H%M%S-%f")}.html')
     out = os.path.abspath(out)   # --out 只写文件名时 dirname 是空串，makedirs 会报错
+    output_json = os.path.splitext(out)[0] + '.json'
+    sources = [a.before, pending_path, a.rules if a.rules != '-' else None,
+               a.behavior if a.behavior != '-' else None]
+    if a.recheck:
+        for src in (a.before, pending_path):
+            companion = os.path.splitext(src)[0] + '.html'
+            if os.path.exists(companion):
+                sources.append(companion)
+        if out == output_json or os.path.lexists(output_json) or os.path.lexists(out):
+            ap.error(L('复查须另存新报告。', 'Save the recheck as a new report.'))
+    for src in filter(None, sources):
+        if any(os.path.exists(dest) and os.path.samefile(src, dest) for dest in (out, output_json)):
+            ap.error(L('输出会覆盖原报告或证据，请另选文件名。', 'Choose another output name to preserve prior evidence.'))
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    with open(out, 'w', encoding='utf-8') as fh:
-        fh.write(page(d, mode))
-    with open(os.path.splitext(out)[0] + '.json', 'w', encoding='utf-8') as fh:
-        json.dump(d, fh, ensure_ascii=False, indent=1)
+    if a.recheck:
+        # 两个路径均独占创建后再写，防止检查后出现的新文件被截断。
+        try:
+            with open(out, 'x', encoding='utf-8') as html_file:
+                try:
+                    data_file = open(output_json, 'x', encoding='utf-8')
+                except OSError:
+                    if os.path.samestat(os.fstat(html_file.fileno()), os.lstat(out)):
+                        os.unlink(out)
+                    raise
+                with data_file:
+                    html_file.write(page(d, mode))
+                    json.dump(d, data_file, ensure_ascii=False, indent=1)
+        except FileExistsError:
+            ap.error(L('复查须另存新报告。', 'Save the recheck as a new report.'))
+    else:
+        with open(out, 'w', encoding='utf-8') as fh:
+            fh.write(page(d, mode))
+        with open(output_json, 'w', encoding='utf-8') as fh:
+            json.dump(d, fh, ensure_ascii=False, indent=1)
     home = os.path.expanduser('~')
-    print(f"语言 lang: {LANG}" + ('' if a.lang else L('（按系统语言）', ' (from system language)')))
-    if mode != 'data':
-        print(L('情况: ', 'Case: ') + case_text('stale' if stale else d['case'])[0]
+    opened = bool(a.open and sys.platform == 'darwin')
+    if opened:
+        opened = subprocess.run(['open', out], check=False).returncode == 0
+    summary_lines = conclusion(d, mode, opened, out.replace(home, '~'))
+    if d.get('verification'):
+        print(*summary_lines, sep='\n')
+    else:
+        print(f"语言 lang: {LANG}" + ('' if a.lang else L('（按系统语言）', ' (from system language)')))
+    # 核对阶段只回传样本、开销和逐条结论。体检明细仍在报告里。
+    if mode != 'data' and not d.get('verification'):
+        case_label = L('改后复测', 'Retest') if before else case_text('stale' if stale else d['case'])[0]
+        print(L('情况: ', 'Case: ') + case_label
               + (L(f"（窗口改为 {since[:10]} 到 {to[:10]}）", f" (window moved to {since[:10]} – {to[:10]})") if stale else ''))
         for r in d['rows']:
             print(f"  {r['okt'] if r['flag'] in ('ok', 'great', 'nodata') else r['title']}: {r['text']}{L('（', ' (')}{SEV[r['flag']][1]}"
@@ -2373,13 +2812,29 @@ def main():
         for i in dropped:
             print(L(f"  移出待做 {i.get('no')}: 每次只省 {int(i.get('save') or 0):,}，不到 {MIN_SAVE}，已写进“查了什么”；终端待做表不列这一项",
                     f"  Removed from to-dos {i.get('no')}: saves only {int(i.get('save') or 0):,} per session, under {MIN_SAVE}; moved to the checked list and left out of the to-do table"))
-    opened = bool(a.open and sys.platform == 'darwin')
-    if opened:
-        opened = subprocess.run(['open', out], check=False).returncode == 0
-    print(L('报告: ', 'Report: ') + out.replace(home, '~'))
-    print(L('终端结论（照抄这两行）:', 'Terminal summary (copy these two lines):'))
-    for line in conclusion(d, mode, opened, out.replace(home, '~')):
-        print(line)
+    if not d.get('verification'):
+        print(L('报告: ', 'Report: ') + out.replace(home, '~'))
+    if d.get('verification'):
+        for block in (d.get('sampling'), d['verification'].get('overhead'), d['verification'].get('simulation_overhead')):
+            if block:
+                print(block['line'])
+        for row in d['verification']['rows']:
+            print(row['line'])
+        if d.get('behavior'):
+            for line in d['behavior']['lines']:
+                print(line)
+    if d.get('retest'):
+        print(d['retest']['detail'])
+    if mode == 'check':
+        for usage in score_part(d):
+            print(usage if LANG == 'zh' else 'Usage · ' + usage)
+    if not d.get('verification'):
+        print(L('终端结论（照抄这两行）:', 'Terminal summary (copy these two lines):'))
+        print(*summary_lines, sep='\n')
+    if d.get('tool_reviews'):
+        print(L('低频工具核对（保留和待确认项不执行）', 'Low-use tool review (kept and pending items excluded)'))
+        for review in d['tool_reviews']:
+            print(review['line'])
     rows = d.get('todo_rows') or []
     if rows:
         print(L('终端待做（照抄这张表）:', 'Terminal to-do table (copy as is):'))
@@ -2390,10 +2845,12 @@ def main():
     due = d.get('_due')
     if due:
         print(L('终端复查（照抄）:', 'Terminal recheck line (copy as is):'))
+        batch = ((d.get('verification') or {}).get('baseline') or {}).get('batch')
+        selector = ' --batch ' + batch if batch else ''
         cmd = (f'`python3 {os.path.abspath(__file__).replace(home, "~")} --agent {d["agent"]} . '
-               f'--recheck --lang {LANG} --open`')
+               f'--recheck{selector} --lang {LANG} --open`')
         print(L(f'👉 复查：{due} 后，说“token 体检复查”，或运行 {cmd}', f'👉 Recheck: after {due}, say "token checkup recheck", or run {cmd}'))
-    nl = next_lines(d) if mode == 'check' else []
+    nl = next_lines(d) if mode in ('check', 'init') else []
     if nl:
         print(L('终端下一步（照抄，只给执行的选项）:', 'Terminal next step (copy as is; apply options only):'))
         for line in nl:

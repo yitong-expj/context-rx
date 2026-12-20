@@ -1,112 +1,73 @@
-<!--
-Version: 3.2
-Updated: 2026-12-19
-Note: English README draft for the public release (README.md, shown first on GitHub; it was README.en.md before 2.2). Goes into the package root on export; not part of the private install package.
-2.2: renamed to README.md so GitHub shows English first; version number changed to 37.2; the language link points to README.zh-CN.md.
-2.1: version number changed to 37.1; moved to its own repository yitong-expj/context-rx (install command, skills.sh badge, manual install clones the new repository and removes .git).
-1.6: version number changed to 36.9; added the 5 rules-only agents (badge, requirements, install, usage).
-1.5: version number changed to 36.8; added the skills.sh install badge.
-1.4: version number changed to 36.7.
-1.3: 4 badges under the title (version, license, Python, supported agents).
-1.2: report screenshot and one-line install at the top; added "See it work" and "Check the install"; the problem section now uses a measured example.
--->
+<!-- Version: 4.5 | Updated: 2026-12-20 -->
 
 # context-rx
 
-[![version](https://img.shields.io/badge/version-38.1-blue)](CHANGELOG.md) [![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) [![python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#requirements) [![works with Claude Code | Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-D97757)](#install) [![rules check: AGY | Cursor | Grok | Kimi | Qoder](https://img.shields.io/badge/rules%20check-AGY%20%7C%20Cursor%20%7C%20Grok%20%7C%20Kimi%20%7C%20Qoder-8A8A8A)](#requirements) [![skills.sh](https://skills.sh/b/yitong-expj/context-rx)](https://skills.sh/yitong-expj/context-rx/context-rx)
+[![version](https://img.shields.io/badge/version-39.4-blue)](CHANGELOG.md) [![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) [![python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#requirements) [![works with Claude Code | Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-D97757)](#install) [![rules check: AGY | Cursor | Grok | Kimi | Qoder](https://img.shields.io/badge/rules%20check-AGY%20%7C%20Cursor%20%7C%20Grok%20%7C%20Kimi%20%7C%20Qoder-8A8A8A)](#requirements) [![skills.sh](https://skills.sh/b/yitong-expj/context-rx)](https://skills.sh/yitong-expj/context-rx/context-rx)
 
 [中文](README.zh-CN.md)
 
-A checkup for the context of Claude Code and Codex: it finds what the AI re-reads for nothing in every session, and cuts it.
+Check what Claude Code and Codex load at startup. Trim unnecessary context and verify that the agent still knows your critical rules.
 
-![Top of a checkup report: score 52, Wasteful; points lost to too much at session start (−14) and sessions too long (−34)](assets/report-en.webp)
+![Earlier report showing a score of 52 and the contributions of startup input and session length](assets/report-en.webp)
 
-<sub>A checkup report from one of the author's real projects. The project name and path are replaced.</sub>
+<sub>Earlier report with the project name and path replaced. The current report calls this the usage score.</sub>
 
 ```bash
 npx skills add yitong-expj/context-rx -g -a claude-code -a codex
 ```
 
-[Install](#install) · [See it work](#see-it-work) · [Measured results](#measured-results) · [Data and privacy](#data-and-privacy)
-
-Rx is the sign for a prescription. It works like a doctor: first a checkup, then a prescription. It changes nothing until you agree, and it backs up every file before it changes it.
+[Install](#install) · [See it work](#see-it-work) · [Measured results](#measured-results) · [Data and privacy](#data-and-privacy) · [Undo and uninstall](#undo-and-uninstall)
 
 ## The problem
 
-Each time you start a session, the AI reads a large fixed load before you type anything: the system prompt, tool descriptions, rule files (AGENTS.md, CLAUDE.md), memory (MEMORY.md), and the lists of skills and MCP servers. Then it reads that load again with every message you send.
+A session's first request can include system instructions, tool descriptions, project rules, memory and a list of skills. Repeated instructions take up space. Removing a single line can also leave the agent unaware that a release needs approval.
 
-Every part of that load you never use costs tokens on every message. And the more cluttered the rules are, the easier it is for the AI to miss the few rules that matter.
-
-An example: in one of the author's projects, every message first loaded 49,208 tokens. The checkup found about 17,000 of them were wasted: 4 built-in tools not used in 30 days, 10 skills used only in other projects, and a memory index that was too long. After the changes, the load dropped to 32,257 tokens (⬇️ 34%), and every message since reads that much less.
+context-rx lists possible changes and estimates their impact. You choose what to apply. The agent backs up the files before editing them. The follow-up report shows how the first request changed and which rules the agent could still recall, missed or couldn't verify.
 
 ## What it does
 
-| Task | When | What to say |
+| Task | When to use it | What to say |
 |---|---|---|
-| Set up | A new project has no AGENTS.md, or you just installed an agent | "set up" |
-| Checkup | The project has been in use for a while; run it every few weeks | "checkup" |
-| Recheck | 7 days after you apply a checkup | "token checkup recheck" |
-| Usage data only | You want the numbers, not a plan | "usage data only, from 11-20 to 12-06" |
+| Set up | You just installed an agent or the project has no AGENTS.md | "set up" |
+| Checkup | Look for duplicate rules, a long memory index or idle tools | "checkup" |
+| Recheck | Review everyday usage and task evidence about a week after a change | "token checkup recheck" |
+| Usage data only | Inspect usage over a specific period | "usage data only, from 11-20 to 12-06" |
 
-A checkup looks for:
-
-- built-in tools, MCP servers and skills not used once in 30 days;
-- duplicate rules, and rules at the wrong level (a rule for one subfolder written in the root file);
-- a MEMORY.md over its limit, so the AI never reads the end of it;
-- whether tool search is on, how many requests hit the cache, and whether sessions run too long.
-
-Every run writes an offline HTML report. At the top is a **score** (0–100): out of every 100 tokens, how many stay within the baseline. There are five tiers: 95 and up is Lean, 80 and up Fair, 65 and up Heavy, 50 and up Wasteful, below 50 Very wasteful. Below the score, each item shows the current value, the baseline and the gap, then the to-do list and the expected savings.
+Claude Code and Codex produce an offline HTML report and a companion JSON file. The **usage score** measures token usage. Fewer than 50 messages yield no score. With 50–299 messages, treat it as a rough guide. Review critical rules separately, even if the score improves.
 
 ## See it work
 
-In Claude Code, type:
+In Claude Code, try the following request. In Codex, replace the prefix with `$context-rx`.
 
 ```text
-/context-rx give this project a checkup and cut what you can
+/context-rx Give this project a checkup. Preserve the release approval rule and its exceptions.
 ```
 
-It reads 30 days of logs, writes the offline report, then replies with the result and the to-do list. This excerpt shows five items from a real report made with an earlier version. The new version groups "your call" items under "Needs confirmation."
+1. **Read the plan.** The agent checks the last 30 days of available logs and the relevant instructions. Ask for "details 4" to preview an edit. Replace 4 with the item number from your plan.
+2. **Choose a change.** Reply "apply 4" for that item alone. "Apply all" covers only explicitly recommended automatic changes in the plan. Even for an MCP server or skill with zero observed calls, the agent checks dependencies, loading and use in other projects. Tools marked "Keep" or "Needs confirmation" stay out of bulk changes.
+3. **Choose what to measure.** The agent lists affected rules, item numbers and expected extra sessions. To compare startup input, open a new session at the project root before the edit and send only `Reply only OK.` Return to the original session after the reply. To skip both startup samples, say "Check the rules only. Skip startup measurement."
+4. **Check the result.** The agent sets the criteria and questions before editing, records the baseline, backs up the files and applies the approved changes. If you chose startup measurement, open another session with the same entry point, folder, model and client version. Send the same opening message. Return to the original session and say "done". Missing samples leave the measurement pending. Mismatched conditions give observations only.
+5. **Address regressions first.** The agent repeats the questions in fresh sessions. Suppose it could name the approver and the sole exception before the edit but now misses the approver. Pause item 4 even if input dropped. Ask to preview the [recovery scope](#undo-and-uninstall) before deciding whether to undo it.
+6. **Request a recheck.** About a week later, say "token checkup recheck" in the same project with the same agent. You can include a batch ID from the report. No matching tasks means "Not observed". Incomplete evidence means "Inconclusive". If no report matches, the agent suggests a regular checkup. There is no background monitoring.
 
-> **📌 Existing project · score 52 🟠 Wasteful · 2 severe problems · 1 moderate problem · 14 to-dos · session start 46,848 → 36,898 tokens (🟢 ⬇️ 21%)**
->
-> | # | What | Saves | Type |
-> |---|---|---|---|
-> | 1 | Global: turn off the blender and Mureka MCP servers | 1,500 per session | Agent does it (your call) |
-> | 4 | Slim down MEMORY.md | 6,100 per session | Agent does it |
-> | 5 | Turn off ReportFindings and ListAgents | 1,250 per session | Agent does it |
-> | 6 | Turn off 5 skills in this project, including gen-video and dataviz | 1,100 per session | Agent does it |
-> | 12 | Use one session per task; run /clear before switching tasks | — | You do it |
->
-The ⬇️ 21% in the reply counts only what file changes save. The "44% less" in the report also counts to-do 12, which saves by changing how you work.
-
-At this point it has changed no files. Next:
-
-1. Reply "apply 1 4" to select those two items, or "details 4" to review the changes first. "Apply all" covers only explicitly recommended automatic changes in the plan. You must select item 1 separately.
-2. It backs up, makes the changes, and gives you the undo commands.
-3. You start a new session, say anything, then come back and say "done". It measures the new numbers and writes an after-report.
-4. After 7 days, say "token checkup recheck" in the same project with the same agent. If no matching report exists, the agent runs a regular checkup.
+**Verification uses tokens.** A standing rule usually takes one question before the edit and one after. For a high-risk rule, you can also request two scenarios with opposite conditions, such as approval present and approval missing. That adds four sessions. The agent describes its next step in text. If tools cannot be disabled, the simulation is skipped. A successful simulation gives no guarantee about real tasks. Skipped checks remain visible.
 
 ## Measured results
 
-| Project | What changed | Loaded at session start |
+These two examples come from earlier versions used on the author's projects. The numbers are first-request inputs from fresh sessions before and after each batch of changes. They include cached input. They do not predict savings on each message or on your bill.
+
+| Project | Changes | First-request input |
 |---|---|---|
-| Real project A | Turned off 5 unused tools and 2 MCP servers; slimmed MEMORY.md | 51,597 → 31,301 tokens (⬇️ 39%) |
-| Real project B | Turned off 4 tools; turned off 10 skills used only in other projects; shortened the MEMORY.md index | 49,208 → 32,257 tokens (⬇️ 34%) |
+| A | Disabled 5 tools and 2 MCP servers and shortened MEMORY.md | 51,597 → 31,301 tokens (down 39%) |
+| B | Disabled 4 tools and 10 project skills and shortened the memory index | 49,208 → 32,257 tokens (down 34%) |
 
-These numbers come from the logs of new sessions before and after the change. They are not estimates. They come from two of the author's own projects only. What you save depends on how much unused load your project carries now.
-
-Please note:
-
-- **Some of the load cannot be cut.** Claude Code with no setup at all still loads about 18,000 tokens per session. context-rx can only cut what you added.
-- **The checkup itself costs tokens.** If your project already loads little, it may not pay off.
-- **The AI can do this without it.** The author ran a comparison: telling the AI "help me save tokens" gave about the same result, and context-rx used more tokens. Its value is a consistent method (for example, it always checks tool search, and it trusts the logs, not guesses), a report, undo, and a recheck.
-- **Most lost points come from long sessions.** The author's 5 projects scored 51–68, and about 70% of the lost points came from long sessions. Editing files cannot fix that; changing habits can: use one session per task.
+If startup input is already small, the checkup and verification may cost more than they save. If long sessions account for most of the overhead, try starting a fresh session for each task.
 
 ## Requirements
 
 - Claude Code or Codex: measures tokens and writes the report.
 - AGY (Antigravity), Cursor, Grok Build, Kimi Code and Qoder also work, but only check rule files, skills and MCP. They give no 30-day usage and no report. AGY and Cursor can measure how much a new session reads first. The author has not tested Grok Build, Kimi Code or Qoder yet.
-- Python 3.8 or later. Both scripts use only the standard library; nothing else to install. Tested on 3.8, 3.9 and 3.14.
+- Python 3.8 or later. The scripts use only the Python standard library. Tested on 3.8, 3.9 and 3.14.
 - OS: tested on macOS only. Linux and Windows are not tested. `--open` (open the report automatically) works on macOS only; on other systems, open the report file yourself.
 
 Without Python, it does not calculate numbers by hand. It tells you how to install Python, then asks whether to check the rule files only.
@@ -141,7 +102,7 @@ Then start a new session.
 
 ### Check the install
 
-1. Run this command in a terminal. It prints one version line for each agent you installed it for, for example `version: "38.1"`:
+1. Run this command in a terminal. It prints one version line for each agent you installed it for, for example `version: "39.4"`:
 
    ```bash
    grep -H 'version:' ~/.claude/skills/context-rx/SKILL.md ~/.agents/skills/context-rx/SKILL.md
@@ -156,6 +117,9 @@ You must call it by name. The AI does not start it by itself.
 - Claude Code: `/context-rx give this project a checkup and cut what you can`
 - Codex: `$context-rx this project has no AGENTS.md yet, set one up`
 - Cursor: `/context-rx check my rules`
+- AGY (Antigravity) — `/context-rx Check this project’s rules for conflicts. Show me the plan before making changes.`
+
+In AGY, use the slash command to load the skill before the checkup. If you give AGY a file path instead, it may read project files before it sees the skill instructions.
 
 For what happens after the checkup (apply, undo, recheck), see [See it work](#see-it-work).
 
@@ -165,7 +129,7 @@ Replies and reports come in English or Chinese. It picks the language in this or
 
 1. the reply language set in your own instructions (said in the chat, written in your global or project rules, or the Claude Code `language` setting);
 2. the language of your message;
-3. if you type only `/context-rx` and nothing else, your system language.
+3. If you type only `/context-rx`, Claude Code and Codex check the system language. AGY and the other assistants use the interface language if known. The fallback is English.
 
 If you write in another language, it replies in that language and writes the report in English. If the language is wrong, just say "in English".
 
@@ -177,7 +141,7 @@ It does not:
 
 - delete any file;
 - make Git commits or pushes;
-- decide for you anything that affects other projects (for example, turning off a skill everywhere). Such items are always marked "your call".
+- disable shared tools across projects as part of "Apply all".
 
 ## How it differs from context-xray
 
@@ -187,29 +151,39 @@ It does not:
 |---|---|---|
 | Looks at | The fixed load at session start, plus session usage | Where context goes inside sessions |
 | Gives you | Which file and which lines to change; it makes the change after you agree | Tips on prompts and habits |
-| Changes files | Yes: backs up first, gives undo commands, rechecks after 7 days | Does not change your rules or settings |
+| Changes files | Backs up first, supports item-by-item recovery and rechecks on request | Does not change your rules or settings |
 | Runs on | Python 3.8+ | Node.js |
 
 To see where a session spends most, either tool works. To actually cut the extra fixed load, use context-rx.
 
 ## Data and privacy
 
-- Both scripts read only local session logs and settings. They do not use the network.
-- Reports go to `~/.local/state/context-rx/reports/`, and backups to `~/.local/state/context-rx/backups/`.
-- Settings files often hold secrets. It reads and changes only the one key it needs, with a script. It never reads a whole settings file aloud and never prints a secret in a reply. It never moves an MCP setup that holds a secret into a file that gets committed.
+- The Python scripts read local logs and relevant settings. A tool review may read local logs from other projects using the same agent. Fresh verification sessions use your model service and incur additional usage.
+- Reports go to `~/.local/state/context-rx/reports/` and backups to `~/.local/state/context-rx/backups/`. Keep the HTML and JSON files together. Rechecks write a separate report.
+- Reports can include project paths, model names and rule summaries. Backups can contain original settings. Review files before sharing them. Keep secrets, internal addresses and sensitive rules out of verification questions by using aliases.
+- The agent evaluates answers against the original criteria and supplies redacted task evidence. The scripts check records and scope. They cannot independently verify a response's meaning, authorization or the authenticity of evidence.
 
 ## Undo and uninstall
 
-- To return to 37.2, move the installed folder or link to a backup location outside the skills folders. Follow the manual install steps in an empty directory, using `git clone --depth 1 --branch v37.2 https://github.com/yitong-expj/context-rx.git`. Copy the folder to each original install location and start a new session.
-- To undo a change: run the undo commands it gave you, which copy the backups back. Do not copy back the whole `~/.claude.json`; restore only the key that changed.
-- To uninstall: delete `context-rx` from the skills folder. Reports and backups are in `~/.local/state/context-rx/`; deleting them is up to you.
+**Undo a project change.** Use the same agent in the original project. Ask "Preview the recovery scope for item 4". Check the batch, item and files before saying "undo 4". If a file has changed since the edit, the backup is incomplete or multiple changes share the file, review the differences first. Never overwrite later edits with an old backup.
+
+Automatic recovery covers eligible existing regular `.md` and `.mdc` files on POSIX systems with hard-link support in the same directory. For settings, review only the keys that changed. After recovery, the agent checks the affected rules again. File restoration and rule verification have separate results.
+
+**Roll back the skill.** Changing the skill version leaves project edits in place. If you need to undo a numbered change, handle it before switching versions.
+
+1. Move the installed folder or link to a backup location outside the skills folders.
+2. In an empty directory, run `git clone --depth 1 --branch v38.1 https://github.com/yitong-expj/context-rx.git`.
+3. Follow the [manual installation steps](#install) for the cloned directory and copy it to the original install location.
+4. Start a new session and check the version.
+
+**Uninstall.** Remove `context-rx` from the skills folder. Local reports and backups remain available.
 
 ## Known limits
 
 - It reads the internal session log formats of Claude Code and Codex. When those tools update, the format may change and the numbers may become wrong.
 - The skill's instructions are written in Chinese. Replies and reports support English and Chinese. A native English speaker has not yet reviewed the English text; corrections are welcome.
 - The model sometimes picks the wrong language. Say "in English" to fix it.
-- Project setup, and checkups run in Codex, have not been evaluated systematically yet.
+- Project setup and full checkups in Codex have limited real-world coverage. End-to-end verification in Claude Code is still pending.
 
 ## License
 
