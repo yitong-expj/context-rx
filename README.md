@@ -1,8 +1,8 @@
-<!-- Version: 4.5 | Updated: 2026-12-20 -->
+<!-- Version: 5.4 | Updated: 2026-12-21 -->
 
 # context-rx
 
-[![version](https://img.shields.io/badge/version-39.4-blue)](CHANGELOG.md) [![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) [![python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#requirements) [![works with Claude Code | Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-D97757)](#install) [![rules check: AGY | Cursor | Grok | Kimi | Qoder](https://img.shields.io/badge/rules%20check-AGY%20%7C%20Cursor%20%7C%20Grok%20%7C%20Kimi%20%7C%20Qoder-8A8A8A)](#requirements) [![skills.sh](https://skills.sh/b/yitong-expj/context-rx)](https://skills.sh/yitong-expj/context-rx/context-rx)
+[![version](https://img.shields.io/badge/version-40.3-blue)](CHANGELOG.md) [![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) [![python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#requirements) [![works with Claude Code | Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-D97757)](#install) [![rules check: AGY | Cursor | Grok | Kimi | Qoder](https://img.shields.io/badge/rules%20check-AGY%20%7C%20Cursor%20%7C%20Grok%20%7C%20Kimi%20%7C%20Qoder-8A8A8A)](#requirements) [![skills.sh](https://skills.sh/b/yitong-expj/context-rx)](https://skills.sh/yitong-expj/context-rx/context-rx)
 
 [中文](README.zh-CN.md)
 
@@ -11,6 +11,8 @@ Check what Claude Code and Codex load at startup. Trim unnecessary context and v
 ![Earlier report showing a score of 52 and the contributions of startup input and session length](assets/report-en.webp)
 
 <sub>Earlier report with the project name and path replaced. The current report calls this the usage score.</sub>
+
+This is a community skill maintained by an individual. The command below installs from the current GitHub default branch. Review the repository and scripts first. To pin a revision, use the [manual installation steps](#install).
 
 ```bash
 npx skills add yitong-expj/context-rx -g -a claude-code -a codex
@@ -44,7 +46,7 @@ In Claude Code, try the following request. In Codex, replace the prefix with `$c
 ```
 
 1. **Read the plan.** The agent checks the last 30 days of available logs and the relevant instructions. Ask for "details 4" to preview an edit. Replace 4 with the item number from your plan.
-2. **Choose a change.** Reply "apply 4" for that item alone. "Apply all" covers only explicitly recommended automatic changes in the plan. Even for an MCP server or skill with zero observed calls, the agent checks dependencies, loading and use in other projects. Tools marked "Keep" or "Needs confirmation" stay out of bulk changes.
+2. **Choose a change.** Reply "apply 4" for that item alone. "Apply all" covers recommended automatic changes for this project only. Approve global and shared changes individually. Even for an MCP server or skill with zero observed calls, the agent checks dependencies, loading and use in other projects. Tools marked "Keep" or "Needs confirmation" stay out of bulk changes.
 3. **Choose what to measure.** The agent lists affected rules, item numbers and expected extra sessions. To compare startup input, open a new session at the project root before the edit and send only `Reply only OK.` Return to the original session after the reply. To skip both startup samples, say "Check the rules only. Skip startup measurement."
 4. **Check the result.** The agent sets the criteria and questions before editing, records the baseline, backs up the files and applies the approved changes. If you chose startup measurement, open another session with the same entry point, folder, model and client version. Send the same opening message. Return to the original session and say "done". Missing samples leave the measurement pending. Mismatched conditions give observations only.
 5. **Address regressions first.** The agent repeats the questions in fresh sessions. Suppose it could name the approver and the sole exception before the edit but now misses the approver. Pause item 4 even if input dropped. Ask to preview the [recovery scope](#undo-and-uninstall) before deciding whether to undo it.
@@ -80,20 +82,18 @@ Install it for Claude Code and Codex with the [skills](https://github.com/vercel
 npx skills add yitong-expj/context-rx -g -a claude-code -a codex
 ```
 
-Without Node, copy the whole `context-rx` folder into a skills folder:
+Manual installation does not require Node. Follow the verification steps below the table before copying the reviewed skill files.
 
 | Agent | For all projects | For one project |
 |---|---|---|
 | Claude Code | `~/.claude/skills/context-rx/` | `<project>/.claude/skills/context-rx/` |
 | Codex | `~/.agents/skills/context-rx/` | `<project>/.agents/skills/context-rx/` |
 
-For example:
+For a manual install, fetch the release you reviewed in an empty directory. This example uses 40.3. Compare the full commit ID with a trusted record. Once verified, copy the skill files, excluding `.git`, to an empty destination from the table. Back up existing installations first and preserve managed links.
 
 ```bash
-git clone --depth 1 https://github.com/yitong-expj/context-rx.git
-rm -rf context-rx/.git
-mkdir -p ~/.claude/skills
-cp -R context-rx ~/.claude/skills/context-rx
+git clone --depth 1 --branch v40.3 https://github.com/yitong-expj/context-rx.git
+git -C context-rx rev-parse HEAD
 ```
 
 AGY, Cursor, Grok Build and Kimi Code also read the Codex copy (`~/.agents/skills/`). Qoder needs its own copy: add `-a qoder` to the command, or put it in `~/.qoder/skills/context-rx/` by hand.
@@ -102,7 +102,7 @@ Then start a new session.
 
 ### Check the install
 
-1. Run this command in a terminal. It prints one version line for each agent you installed it for, for example `version: "39.4"`:
+1. Run this command in a terminal. It prints one version line for each agent you installed it for, for example `version: "40.3"`:
 
    ```bash
    grep -H 'version:' ~/.claude/skills/context-rx/SKILL.md ~/.agents/skills/context-rx/SKILL.md
@@ -135,13 +135,13 @@ If you write in another language, it replies in that language and writes the rep
 
 ## What it changes, and what it does not
 
-It changes only the items you agree to. It may change: the project's AGENTS.md and CLAUDE.md, Claude Code's MEMORY.md, and the settings files of Claude Code and Codex (to turn off tools, MCP servers or skills, or to turn on tool search).
+It changes only the items you agree to. It may change: the project's AGENTS.md and CLAUDE.md, Claude Code's MEMORY.md, and verified switches for Claude Code tool search or existing Codex project MCP servers. You handle other settings and permissions yourself.
 
 It does not:
 
 - delete any file;
 - make Git commits or pushes;
-- disable shared tools across projects as part of "Apply all".
+- change global settings, shared rules or user-level skills as part of "Apply all".
 
 ## How it differs from context-xray
 
@@ -158,7 +158,8 @@ To see where a session spends most, either tool works. To actually cut the extra
 
 ## Data and privacy
 
-- The Python scripts read local logs and relevant settings. A tool review may read local logs from other projects using the same agent. Fresh verification sessions use your model service and incur additional usage.
+- The local configuration check returns only the tool search state or the registration status of a known MCP server. Checking Codex TOML requires Python 3.11 or later. Skip changes when status is unknown. Keep raw settings out of chat.
+- The Python scripts read local logs. A tool review may read local logs from other projects using the same agent. Fresh verification sessions use your model service and incur additional usage.
 - Reports go to `~/.local/state/context-rx/reports/` and backups to `~/.local/state/context-rx/backups/`. Keep the HTML and JSON files together. Rechecks write a separate report.
 - Reports can include project paths, model names and rule summaries. Backups can contain original settings. Review files before sharing them. Keep secrets, internal addresses and sensitive rules out of verification questions by using aliases.
 - The agent evaluates answers against the original criteria and supplies redacted task evidence. The scripts check records and scope. They cannot independently verify a response's meaning, authorization or the authenticity of evidence.
@@ -172,13 +173,15 @@ Automatic recovery covers eligible existing regular `.md` and `.mdc` files on PO
 **Roll back the skill.** Changing the skill version leaves project edits in place. If you need to undo a numbered change, handle it before switching versions.
 
 1. Move the installed folder or link to a backup location outside the skills folders.
-2. In an empty directory, run `git clone --depth 1 --branch v38.1 https://github.com/yitong-expj/context-rx.git`.
+2. In an empty directory, run `git clone --depth 1 --branch v39.4 https://github.com/yitong-expj/context-rx.git`.
 3. Follow the [manual installation steps](#install) for the cloned directory and copy it to the original install location.
 4. Start a new session and check the version.
 
 **Uninstall.** Remove `context-rx` from the skills folder. Local reports and backups remain available.
 
 ## Known limits
+
+- Skill usage counts cover common ASCII identifiers up to 96 characters. Markdown rechecks skip links and files over 2 MiB. Missing records do not prove that a skill was unused.
 
 - It reads the internal session log formats of Claude Code and Codex. When those tools update, the format may change and the numbers may become wrong.
 - The skill's instructions are written in Chinese. Replies and reports support English and Chinese. A native English speaker has not yet reviewed the English text; corrections are welcome.

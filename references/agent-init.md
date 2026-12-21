@@ -1,6 +1,6 @@
 <!--
-版本：4.2
-更新时间：2026-12-19
+版本：5.1
+更新时间：2026-12-21
 3.4：守则和 MCP 的位置改查 agents.md（七个 Agent）；Cursor 没有全局文件，接没接上按复述判，没接上出“你来做”。
 3.3：Agent 的项也写 add（共用文件写 0）；初始化结论的合计由脚本按草稿原文算。
 3.2：待做表样子改成脚本打印的四列（#、做什么、省多少、类型）。
@@ -23,12 +23,8 @@
 
 ## 1. 各 Agent 在哪里读守则和 MCP
 
-全局守则文件、也会读的文件、项目守则、MCP 配置，按 [agents.md](agents.md) 第 2、3 节，只看当前 Agent 那一行。合并守则时（下面 B 情况），别的 Agent 的全局守则文件也按那张表找，只读。全局 MCP 的写法：
+全局守则文件、也会读的文件、项目守则、MCP 配置，按 [agents.md](agents.md) 第 2、3 节，只看当前 Agent 那一行。合并守则时（下面 B 情况），别的 Agent 的全局守则文件也按那张表找，只读。配置状态仅按 agents.md 第 3 节核对，不在初始化时安装或复制 MCP。
 
-- Claude Code：`~/.claude.json` 的 `mcpServers`（`claude mcp add --scope user --transport http <名> <地址>`）。
-- Codex：`~/.codex/config.toml` 的 `[mcp_servers.<名>]`（远程用 `url`，密钥用 `http_headers` 或 `bearer_token_env_var`）。
-- AGY：`~/.gemini/config/mcp_config.json` 的 `mcpServers`（远程用 `serverUrl` 加 `headers`，只支持 Streamable HTTP）；`agy mcp list` 查看。
-- 其余四个：位置见 agents.md 第 3 节；本 Skill 不装 MCP，只核对。
 
 - 共用文件：`~/.config/agents/AGENTS.md`，各 Agent 共用守则的唯一准绳。
 - 标记段：`<!-- 共用文件 ~/.config/agents/AGENTS.md <版本> 开始 -->` 到 `<!-- 共用文件 结束 -->`，中间放共用文件去掉一级标题、版本行和更新时间行之后的正文（同 `optimize.md` 第 2 节第 5 项）。
@@ -60,20 +56,20 @@
 
 ## 3. 方案的样子
 
-Agent 初始化的项和项目的项写进同一份待做清单，照 `report.md` 出 HTML 报告和终端回复（📌 结论、🛠️ 待做、👉 下一步）。项目还没有规则文件时用 `render_report.py --init`（见 `init.md`），否则照 `report.md` 体检。Agent 的项 `kind` 写 `other`，`save` 写 0，`add` 写这个全局文件每次开会话多读约多少 token（共用文件 `~/.config/agents/AGENTS.md` 写 0：各 Agent 读的是嵌进自己守则的那份），`what` 以“全局：”开头。用 `--init` 时，草稿全文放 `drafts`，结论里的合计由脚本按草稿原文算，不用自己加。下面是 Agent 初始化那几行在待做表里的样子：
+Agent 初始化的项和项目的项写进同一份待做清单，照 `report.md` 出 HTML 报告和终端回复（📌 结论、🛠️ 待做、👉 下一步）。项目还没有规则文件时用 `render_report.py --init`（见 `init.md`），否则照 `report.md` 体检。全局项 `scope` 写 `global`，`advice` 写 `🤔 你定`。Agent 的项 `kind` 写 `other`，`save` 写 0，`add` 写这个全局文件每次开会话多读约多少 token（共用文件 `~/.config/agents/AGENTS.md` 写 0：各 Agent 读的是嵌进自己守则的那份），`what` 以“全局：”开头。用 `--init` 时，草稿全文放 `drafts`，结论里的合计由脚本按草稿原文算，不用自己加。下面是 Agent 初始化那几行在待做表里的样子：
 
 ````markdown
 | # | 做什么 | 省多少 | 类型 |
 |---|---|---|---|
-| 1 | 全局：接上共用文件 | — | 自动执行 |
-| 2 | 全局：加 AGY 专属提示 | — | 自动执行 |
+| 1 | 全局：接上共用文件 | — | 待确认 |
+| 2 | 全局：加 AGY 专属提示 | — | 待确认 |
 ````
 
 自写守则里和共用文件冲突的行（例如 `~/.gemini/GEMINI.md` 里的一行），写进清单的 `checked`，`state` 用 ⚠️。Gemini CLI 也读 `GEMINI.md`，所以不改，由用户定。
 
 ## 4. 改与验证
 
-1. 只改用户同意的项。先按 SKILL.md 共用约束第 2 条备份要改的文件，再改。
+1. 全局或共享文件按 apply.md 单独确认。按 SKILL.md 共用约束第 2 条备份后，只改已获同意的项。
 2. 改完验证：
    - 守则：在临时目录让当前 Agent 不用工具复述共用文件里的一句原文，命令照 agents.md 第 4 节，例如 AGY：`agy -p "不用任何工具，原样说出你的规则里含‘诚实’的那一行"`。复述不出只记本次表现。缺少对应加载记录时，加载情况未知。
    - 别的 Agent 的全局守则文件、共用文件（这次没写它时）哈希不变。
@@ -83,5 +79,5 @@ Agent 初始化的项和项目的项写进同一份待做清单，照 `report.md
 ## 5. 常见错误
 
 - 往 `~/.gemini/GEMINI.md` 写 AGY 的守则：Gemini CLI 也读它，两边会互相影响。
-- 核对配置时整份打印：密钥会进会话。只输出“有值／无值”。
+- 核对设置只接收 agents.md 允许的状态。不得让原始输出先进入会话再脱敏。
 - 以为 AGY 和 Claude Code 一样读 CLAUDE.md：它只读 AGENTS.md 和 GEMINI.md。

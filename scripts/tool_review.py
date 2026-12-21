@@ -1,4 +1,4 @@
-# 版本：2.2 ｜ 更新时间：2026-12-20
+# 版本：3.2 ｜ 更新时间：2026-12-21
 """把已核对的依赖与当前助手的可见用量合并。保留和待确认项没有执行入口。"""
 import argparse
 import re
@@ -36,6 +36,8 @@ def review(plan, agent, root, end, ur, checks, L, min_save):
                 raise ValueError
             # 插件服务名经常超过 24 字符，只允许公开工具标识符。
             if re.search(r'(?:^|[.:-])(?:sk|ghp|gho|github_pat)[_-]', data['name'], re.I):
+                raise ValueError
+            if item['kind'] == 'skills' and not ur.skill_id(data['name']):
                 raise ValueError
             counts[item['kind'], data['name'].casefold()] += 1
         if 'reason' in data:
@@ -111,7 +113,7 @@ def review(plan, agent, root, end, ur, checks, L, min_save):
                 if loading != 'resident' or int(item.get('save') or 0) < min_save:
                     state = 'keep'
                     reasons.append(L('没有足够的常驻节省依据', 'Insufficient recurring savings'))
-                elif not str(item.get('advice', '')).startswith('✅'):
+                elif item.get('advice') != '✅':
                     reasons.append(L('原方案未推荐自动执行', 'Original plan did not recommend automatic action'))
                 else:
                     state = 'eligible'

@@ -1,6 +1,6 @@
 <!--
-版本：11.3
-更新时间：2026-12-20
+版本：12.2
+更新时间：2026-12-21
 10.2：用量分移到数据分析页。即时复测契约见 apply.md。
 10.1：脚本匹配同项目、同 Agent 的复查记录。待确认项单列，批量执行只包含明确推荐的清单项。
 9.3：`--agent` 不再写死 claude；不跑脚本的 Agent 扩到 agents.md 第 1 节那五个。
@@ -70,8 +70,8 @@ python3 <本 Skill 目录>/scripts/render_report.py --agent <claude|codex> . --l
 
 ```json
 {"items": [
-  {"no": 1, "what": "停用 Artifact", "kind": "tool", "save": 8800,
-   "why": "30 天 0 次", "detail": "30 天没用过。停用后本项目不能做页面，要用时再开。",
+  {"no": 1, "what": "把前端规则移到对应目录", "kind": "rules", "scope": "project", "save": 800,
+   "why": "只管前端目录", "detail": "把根目录 AGENTS.md 内的前端约定移到 web/AGENTS.md。",
    "risk": "", "advice": "✅"}
  ],
  "checked": [
@@ -85,7 +85,7 @@ python3 <本 Skill 目录>/scripts/render_report.py --agent <claude|codex> . --l
 **低频 MCP 和技能。** 按 [低频工具核对](optimize.md) 逐项填 `items`。用 `kind: mcp` 或 `kind: skills`，不可放进内置工具、其他或通用清理项。保留和待确认也要传，`what` 写核对对象，`save` 写 0。不能在 notes、fixes、建议或步骤里另行要求停用。每项增加 review，例如
 
 ```json
-{"no":3,"kind":"mcp","what":"手册查询","advice":"❌","save":0,
+{"no":3,"scope":"project","kind":"mcp","what":"手册查询","advice":"❌","save":0,
  "review":{"name":"lookup","scope":"project","loading":"deferred","dependencies":["rule"],
            "coverage":"sufficient","fallback":"unknown","reason":"查询技术手册时优先使用"}}
 ```
@@ -96,11 +96,12 @@ python3 <本 Skill 目录>/scripts/render_report.py --agent <claude|codex> . --l
 
 - `kind`：`tool`（内置工具）、`mcp`、`rules`（规则文件）、`memory`（MEMORY.md）、`skills`、`cache1h`（开 1 小时缓存）、`compact`（压缩窗口）、`subagent`、`rule-fix`（宪法、指路失效）、`other`。前五类按 `save` 算“开会话先读”降多少；`cache1h` 由脚本算少重写几次；`subagent` 写每个子代理少读多少；其余不预测。
 - `save`：每次开会话少读多少 token，取 optimize.md 第 2 节算出的数；不省常驻的写 0。`subagent` 写每个子代理少读多少；同一份方案里停用的工具、瘦身的 MEMORY.md 先按 optimize.md 第 11 项扣掉。
+- 每项顶层 `scope` 写 project、global 或 unknown。全局和跨项目项用 global，写 `🤔 你定`，不可批量执行。范围未知只记在 checked。手动操作标“你来做”。旧清单缺少范围时不加入批量，先重出方案。工具的 review.scope 仍须另填。
 - `no` 是互不重复的正整数。`advice` 用固定代码 `✅`、`❌`、`🤔 你定`、`你来做`。英文报告也照写，脚本会显示成英文。
 - `why`：终端表里的“为什么”，不超过 12 个字；❌ 的原因也写在这里。
 - `detail`：报告“改法”里的说明，1–2 句：为什么改、怎么改。不写就用 `why`。
 - `risk`：只给改了会出问题的项写，1 句，写清后果（例如“挪走后在本项目里调用会找不到”）。报告里用红色小字显示。没有风险就不写。
-- `steps`：`advice` 是“你来做”的项必写：用户自己要做的具体操作，一步一句，例如 `["打开 ~/.claude/settings.json", "删掉 mcpServers 里的 blender 一段"]`。报告“你来执行”一栏逐条列出。
+- `steps`：`advice` 是“你来做”的项必写：用户自己要做的具体操作，一步一句，例如 `["在助手设置中核对服务状态", "只反馈启用、停用或未知"]`。报告“你来执行”一栏逐条列出。
 - `notes`：可选。给报告“分析”里问题的“现象”换一句说明，键是检查项：`base`、`ctx`、`compact`、`hit`、`breaks`、`sub`、`memory`、`mcp`。
 - `causes`：可选。问题的“原因”，键同 `notes`，写这个项目查到的具体原因（文件、数字）。不写时脚本按日志数字写。
 - `fixes`：可选。没有对应清单项的问题，“解决思路”写什么，键同 `notes`。值是一句话，或 `{"how": …, "text": …, "steps": […]}`：`how` 写 `done`（已经改过，等复查）或 `glob`（要改全局配置）；`steps` 是你来执行的步骤。不写时脚本用默认说法（会话太长写“一个任务开一个会话”，并给出 `/clear` 的步骤）。
@@ -121,7 +122,7 @@ AGY 在开场后给出体检结果，不生成 HTML。把已核实的依据放�
 - 体检结果的第一行是标题 `## 🩺 指令体检 · <项目目录名>（<当前 Agent>）`，标题前不写过程话。按 SKILL.md 的“开场”在技能加载后发过四行，这里不再重复。
 - **📌 结论**：有脚本输出时照抄“终端结论”两行，不加分段。
 - **🛠️ 待做**：有脚本输出时照抄“终端待做”表（#、做什么、省多少、类型）。类型有自动执行、待确认、你来执行、定时任务。没有待做项时不写这一段。
-- **👉 下一步**：有脚本输出时照抄“终端下一步”。只有清单中明确标 ✅ 的项才列为自动执行。“全部执行”只改这些项。其余建议包括“你定”、不建议、脚本补充的全局配置或子代理改动都不加入。没有脚本的 Agent 也按这条规则列编号。仅有待确认项时请用户按编号查看明细。没有待做时写“这次不用改。30 天后再体检。”
+- **👉 下一步**：有脚本输出时照抄“终端下一步”。只有明确属于本项目且清单中标 ✅ 的项才列为自动执行。“全部执行”只改这些项。其余建议包括“你定”、不建议、脚本补充的全局配置或子代理改动都不加入。没有脚本的 Agent 也按这条规则列编号。仅有待确认项时请用户按编号查看明细。没有待做时写“这次不用改。30 天后再体检。”
 
 ## 写法
 

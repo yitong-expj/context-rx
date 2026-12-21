@@ -1,6 +1,6 @@
 <!--
-版本：5.1
-更新时间：2026-12-20
+版本：6.1
+更新时间：2026-12-21
 4.3：各 Agent 的全局文件和读法改查 agents.md；`--agent` 不再写死 claude；不跑脚本的 Agent 把草稿写在回复里。
 4.2：结论里的合计由脚本按草稿原文算。
 4.1：命令加 --lang（语言规则见 SKILL.md“语言”）。
@@ -60,7 +60,7 @@
 
   ```bash
   python3 <本 Skill 目录>/scripts/render_report.py --agent <claude|codex> . --lang <zh|en> --init --open --plan - <<'EOF'
-  {"items": [{"no": 1, "kind": "rules", "what": "写 AGENTS.md", "detail": "写构建命令、约束、文档路由。", "add": 900, "advice": "✅"}],
+  {"items": [{"no": 1, "kind": "rules", "scope": "project", "what": "写 AGENTS.md", "detail": "写构建命令、约束、文档路由。", "add": 900, "advice": "✅"}],
    "drafts": [{"name": "AGENTS.md", "tokens": 900, "text": "<草稿全文>"}],
    "left_out": ["历史背景：放 docs/BACKGROUND.md"]}
   EOF

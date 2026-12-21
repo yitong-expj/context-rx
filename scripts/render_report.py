@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# 版本：9.3 ｜ 更新时间：2026-12-20
+# 版本：10.3 ｜ 更新时间：2026-12-21
 """体检报告：算等级、和业界比、改完预计，出一份离线 HTML（和同名 JSON），终端只打几行摘要。
 只读日志，只写报告文件。只数 token 和次数，不折算钱。
 
@@ -476,7 +476,11 @@ SAVE_KINDS = ('rules', 'memory', 'skills', 'tool', 'mcp')   # 省“每次开会
 
 def adv(i):
     a = str(i.get('advice', ''))   # advice 是固定代码，不随语言变；英文也认 You do
-    return 'ok' if a.startswith('✅') else 'bad' if a.startswith('❌') else 'self' if a.startswith(('你来做', 'You do')) else 'you'
+    # 范围缺失时不能自动执行。全局前缀优先于误填的项目范围。
+    if a == '✅' and (i.get('scope') != 'project'
+                              or re.match(r'\s*(?:全局|global)\s*[:：]', str(i.get('what', '')), re.I)):
+        return 'you'
+    return 'ok' if a == '✅' else 'bad' if a.startswith('❌') else 'self' if a.startswith(('你来做', 'You do')) else 'you'
 
 def effect(items, m):
     """一组待做项相加的效果：开会话少读多少、每个子代理少读多少、少几次缓存重写。"""
@@ -600,14 +604,11 @@ TOK = lambda v: f'{round(v):,}'
 MEM_CHARS = 24000   # MEMORY.md 读得进的字数：官方写 25KB，12-06 实测 Claude Code 2.1.337 按字数截，中文在 24,288 字处截断
 TOK_PER_CHAR = 1 / 2.86   # 工具说明（JSON）按字符估 token，只用来分轻重，写“约”
 
-def _lines(p):
-    """行数、字节数、字数。"""
-    try:
-        with open(p, 'rb') as fh:
-            b = fh.read()
-        return b.count(b'\n') + (1 if b and not b.endswith(b'\n') else 0), len(b), len(b.decode('utf-8', 'ignore'))
-    except OSError:
+def _lines(p, root, files):
+    b = ur.markdown_bytes(p, root, files)
+    if b is None:
         return None, None, None
+    return b.count(b'\n') + (1 if b and not b.endswith(b'\n') else 0), len(b), len(b.decode('utf-8', 'ignore'))
 
 def claude_static(root, files):
     """开会话读到的规则文件、MEMORY.md 和常驻 MCP 工具。有日志取最近一个会话实际读到的；没有就按默认位置找。"""
@@ -625,7 +626,7 @@ def claude_static(root, files):
         own = [p for p in own if os.path.isfile(p) and os.path.getsize(p) > 0]
         paths = [p for p in [os.path.join(home, '.claude', 'CLAUDE.md')] if os.path.isfile(p)] + own
         agents = os.path.join(root, 'AGENTS.md')
-        if os.path.isfile(agents) and (not own or any('@AGENTS.md' in open(p, encoding='utf-8', errors='ignore').read() for p in own)):
+        if os.path.isfile(agents) and (not own or any(b'@AGENTS.md' in (ur.markdown_bytes(p, root) or b'') for p in own)):
             paths.append(agents)
         for d in sorted({os.path.dirname(f) for f in files}):
             mp = os.path.join(d, 'memory', 'MEMORY.md')
@@ -633,7 +634,7 @@ def claude_static(root, files):
                 paths.append(mp)
     out = []
     for p in paths:
-        n, b, c = _lines(p)
+        n, b, c = _lines(p, root, files)
         if n is not None:
             out.append({'path': p, 'lines': n, 'bytes': b, 'chars': c, 'memory': os.path.basename(p) == 'MEMORY.md'})
     return out, mcp
@@ -1087,8 +1088,7 @@ def intro(d, kind, conclusion=''):
         name, duty = L('体检', 'Checkup'), L('找出白花的 token：每个问题写清现象和原因，列出待做，算出收益。只查不改，做哪几项由你定。',
                                            'Finds wasted tokens. For each problem it shows what happens and why, lists the to-dos and estimates the savings. '
                                            'It only checks and changes nothing; you choose what to do.')
-        rows = [(D, ((logs + L('另外读了项目的规则文件、记忆和配置。', 'It also read the project rule files, memory and settings. ')) if logs
-                     else L('项目里的规则文件、记忆和配置。还没有会话日志。', 'Project rule files, memory and settings. No session logs yet. ')) + where)]
+        rows = [(D, (logs or L('还没有会话日志。', 'No session logs yet. ')) + where)]
         if scope_words(d):
             rows.append((L('查了', 'Checked'), E(scope_words(d) + L('。', '.'))))
     if case_text(case)[1] and kind not in ('data', 'init', 'recheck'):

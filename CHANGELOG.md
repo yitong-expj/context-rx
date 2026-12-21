@@ -1,6 +1,18 @@
-<!-- 文档版本：4.5 ｜ 最后更新：2026-12-20 -->
+<!-- 文档版本：5.4 ｜ 最后更新：2026-12-21 -->
 
 # Changelog
+
+## 40.3 - 2026-12-21
+
+- Configuration checks return status only. Unsupported sources stay unverified. Codex TOML checks require Python 3.11 or later.
+- Skill usage checks use local identifiers and counts. The checkup no longer requests third-party skill descriptions from diagnostic commands.
+- Global and shared changes require individual approval. The installation guide explains how to review a specific release.
+
+---
+
+- 配置检查只返回状态。不支持的来源保留为未核实。检查 Codex 的 TOML 配置需要 Python 3.11 及以上。
+- 技能用量只取本机标识和计数，体检不再请求含第三方技能描述的诊断输出。
+- 全局和共享改动需要逐项确认。安装说明补充了指定版本的核验方式。
 
 ## 39.4 - 2026-12-20
 

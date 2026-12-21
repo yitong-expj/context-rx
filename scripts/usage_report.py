@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# 版本：6.3 ｜ 更新时间：2026-12-20
+# 版本：7.2 ｜ 更新时间：2026-12-21
 """体检用的只读统计（只用标准库）：常驻开销、读到的指令文件、常驻工具、30 天用量、
 在哪几个项目用过、缓存命中与击穿。只输出数字、时间、名字、路径和类别，
 不输出会话正文、系统提示原文和配置值。
@@ -26,6 +26,7 @@
 Codex：base（第一条 token_usage_record 的 input_tokens，已含缓存）、files（agents_md 字节数）、usage／where（MCP 调用）、cache（命中率）。
 """
 import argparse, glob, json, os, re, statistics, sys
+import stat
 import urllib.parse
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
@@ -111,6 +112,13 @@ def session_meta(path):
 
 TRUNC = {}   # 路径 -> Claude Code 在读进的内容末尾写的截断说明（MEMORY.md 超上限时）
 
+def skill_id(value):
+    """日志和安装目录中的标识仅作数据，不接受路径、控制字符或自由文本。"""
+    return (isinstance(value, str) and value not in ('.', '..')
+            and re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.:-]{0,95}', value) is not None
+            and not re.search(r'(?:^|[.:-])(?:sk|ghp|gho|github_pat)[_-]', value, re.I))
+
+
 def latest_session_parts(path):
     """最近一个会话：指令文件、常驻工具、技能清单。顺带把截断说明记进 TRUNC。"""
     files, tools, skills = None, None, None
@@ -140,8 +148,8 @@ def latest_session_parts(path):
             except ValueError:
                 continue
             a = o.get('attachment') or {}
-            if a.get('type') == 'skill_listing' and a.get('names'):
-                skills = set(skills or ()) | set(a['names'])
+            if a.get('type') == 'skill_listing' and isinstance(a.get('names'), list):
+                skills = set(skills or ()) | {n for n in a['names'] if skill_id(n)}
         elif tools is None and '"prompt_snapshot"' in line:
             try:
                 o = json.loads(line)
@@ -176,7 +184,7 @@ def count_calls(path, since, to, mcp, builtin, skill, skill_names, sub=False):
                         builtin[n] += 1
                     if n == 'Skill':
                         s = (b.get('input') or {}).get('skill')
-                        if s:
+                        if skill_id(s):
                             skill[s] += 1
         elif o.get('type') == 'user' and not sub:
             c = (o.get('message') or {}).get('content')
@@ -189,6 +197,8 @@ SKILL_DIRS = [os.path.expanduser('~/.claude/skills')]
 
 def is_skill(name, skill_names):
     """手打的 /名字 是不是技能：在技能清单里，或者技能目录里有它（disable-model-invocation 的技能不进清单）。"""
+    if not skill_id(name):
+        return False
     if skill_names is not None and name in skill_names:
         return True
     return any(os.path.isfile(os.path.join(d, name, 'SKILL.md')) for d in SKILL_DIRS)
@@ -983,11 +993,54 @@ def count_doc_reads(paths, files, since, to, root):
                         cnt[p] += 1
     return cnt
 
-def frontmatter_desc(path):
+def markdown_bytes(path, root, files=(), skill=False):
+    """日志路径不能扩大文件读取范围。只允许本项目、用户规则和本项目记忆。"""
+    if not isinstance(path, str) or not os.path.isabs(path) or not path.endswith('.md'):
+        return None
+    home = os.path.expanduser('~')
+    path = os.path.normpath(path)
+    if skill:
+        if os.path.basename(path) != 'SKILL.md' or os.path.dirname(os.path.dirname(path)) not in SKILL_DIRS:
+            return None
+    elif not under(path, root):
+        allowed = {os.path.join(home, n) for n in ('.claude/CLAUDE.md', '.config/agents/AGENTS.md')}
+        allowed.update(os.path.join(os.path.dirname(f), 'memory', 'MEMORY.md') for f in files
+                       if under(f, os.path.join(home, '.claude/projects')))
+        if path not in allowed and not under(path, os.path.join(home, '.claude/rules')):
+            return None
+    # 拒绝所有级别的符号链接、硬链接和非普通文件。限制单个文件的读取量。
+    limit = 2 * 1024 * 1024
     try:
-        lines = open(path, encoding='utf-8', errors='replace').read().split('\n')
-    except OSError:
+        flags = os.O_RDONLY | os.O_NOFOLLOW
+        directory = os.open(os.sep, flags | os.O_DIRECTORY)
+        try:
+            for part in os.path.dirname(path).split(os.sep):
+                if not part:
+                    continue
+                child = os.open(part, flags | os.O_DIRECTORY, dir_fd=directory)
+                os.close(directory)
+                directory = child
+            name = os.path.basename(path)
+            info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limit:
+                return None
+            fd = os.open(name, flags | os.O_NONBLOCK, dir_fd=directory)
+            with os.fdopen(fd, 'rb') as stream:
+                if not os.path.samestat(info, os.fstat(fd)):
+                    return None
+                data = stream.read(limit + 1)
+            return data if len(data) <= limit else None
+        finally:
+            os.close(directory)
+    except (OSError, ValueError, AttributeError, NotImplementedError, TypeError):
+        return None
+
+
+def frontmatter_desc(path):
+    data = markdown_bytes(path, None, skill=True)
+    if data is None:
         return None, 0
+    lines = data.decode('utf-8', 'replace').split('\n')
     n = len(lines)
     if not lines or lines[0].strip() != '---':
         return None, n
@@ -1013,14 +1066,19 @@ def disclose_claude(files, since, to, root, latest_files, skill_names):
     res = {}
     # 1、2：指路文档
     refs = {}
-    resident = {os.path.realpath(p) for p, _ in latest_files or [] if p}
+    resident = {p for p, _ in latest_files or [] if isinstance(p, str)}
+    skipped = 0
     for p, _ in latest_files or []:
-        if not p or not os.path.isfile(p):
+        data = markdown_bytes(p, root, files)
+        if data is None:
+            skipped += 1
             continue
-        txt = open(p, encoding='utf-8', errors='replace').read()
+        txt = data.decode('utf-8', 'replace')
         for d, raw in doc_refs(txt, os.path.dirname(p), root).items():
             if os.path.realpath(d) not in resident:   # 指向常驻文件自己的不算
                 refs.setdefault(d, (os.path.basename(p), raw))
+    if skipped:
+        res['未安全读取的规则文件数'] = skipped
     missing = {raw: src for d, (src, raw) in refs.items() if not os.path.exists(d)}
     exist = [d for d in refs if os.path.isfile(d)]
     reads = count_doc_reads(exist, files, since, to, root)
@@ -1038,6 +1096,8 @@ def disclose_claude(files, since, to, root, latest_files, skill_names):
     for d in SKILL_DIRS:
         for sk in sorted(glob.glob(os.path.join(d, '*', 'SKILL.md'))):
             name = os.path.basename(os.path.dirname(sk))
+            if not skill_id(name):
+                continue
             desc, n = frontmatter_desc(sk)
             flags = []
             if desc and len(desc) > 1024:

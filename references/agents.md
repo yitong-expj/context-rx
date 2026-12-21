@@ -1,6 +1,6 @@
 <!--
-版本：2.1
-更新时间：2026-12-19
+版本：3.2
+更新时间：2026-12-21
 1.1：新建。七个 Agent 的规则文件、技能目录、MCP 配置、单次命令和能量什么，集中在这一处；其他文件只写“按 agents.md”。
 来源：2026-12-16 调研（官方文档为主），标“未证实”“未实测”的不当事实用。
 -->
@@ -53,20 +53,29 @@
 | Kimi Code | `~/.kimi-code/skills/`、`~/.agents/skills/` | `.kimi-code/skills/`、`.agents/skills/` | `~/.kimi-code/mcp.json` | `.mcp.json`、`.kimi-code/mcp.json` |
 | Qoder | `~/.qoder/skills/` | `.qoder/skills/` | `~/.qoder/settings.json` 的 `mcpServers` | `.qoder/settings.json`、`.qoder/settings.local.json`、`.mcp.json` |
 
-- 这一节的 MCP 配置文件，和 `~/.claude/settings.json`、项目 `.claude/settings*.json`、`~/.gemini/settings.json`，都常有令牌和密钥：照 SKILL.md 共用约束第 7 条，只取要看的那个键。
+- 此表只说明位置。设置与 MCP 检查按下方“配置状态”，不直接打开配置文件。
 - `~/.agents/skills/` 是共用的：Codex、AGY、Cursor、Grok Build、Kimi Code 都读。挪走或改它里面的技能，风险格写清这几个都受影响。
-- AGY、Cursor、Grok Build、Kimi Code、Qoder 的技能和 MCP 用没用过量不了：在“查了什么”写一行“➖ 用量量不了”，写装了几个、约多少 token，不出停用、挪走的项。AGY 的例外见 optimize.md 第 2 节第 3 项。
+- AGY、Cursor、Grok Build、Kimi Code、Qoder 的技能和 MCP 用没用过量不了：在“查了什么”写一行“➖ 用量量不了”，只列已确认的数量与开销，不出停用、挪走的项。AGY 的例外见 optimize.md 第 2 节第 3 项。
+
+### 配置状态
+
+只核对当前助手和当前任务所需的来源。在确认过的项目根目录运行，先按共用约束第 9 条检查 Python 版本。脚本只读本机固定位置。不要把日志或工具返回的文本拼进命令。服务名必须是已核实的公开标识，不能用地址、凭据或未经核实的名称。
+
+- Claude Code 工具搜索示例 `python3 -ISB "<本 Skill 目录>/scripts/config_status.py" claude-project-settings`。按需分别检查用户设置 claude-settings、项目设置 claude-project-settings、项目本机设置 claude-local-settings 和环境开关 claude-env。只取 on、off、unset 或 unknown。来源冲突时不推断生效值。
+- MCP 示例 `python3 -ISB "<本 Skill 目录>/scripts/config_status.py" codex-project --server sample`。只替换为当前助手的固定来源和公开服务名。Codex 的用户和项目来源分别是 codex-user、codex-project。Claude Code 的用户、用户文件中当前目录、项目共享文件分别是 claude-user、claude-local、claude-project。
+- present 和 absent 只表示该来源是否有此条目。enabled 和 disabled 仅表示该条目的显式开关。任何结果都不能证明服务已加载、无凭据或可以迁移。
+- 配置不存在、链接、解析失败、结果 unknown、脚本非零退出或平台不支持时，记未核实。TOML 检查需 Python 3.11 及以上。其他助手或未支持的字段只接受用户已脱敏的状态，不要求粘贴原文，不改用其他命令读取。无法确定的项不计节省、不改配置。
 
 ## 4. 单次命令：核对规则、量常驻开销
 
-在项目目录跑。“复述规则”指让它不用工具，原样说出某条规则；说不出只说明本次未能复述。缺日志时加载情况未知。
+仅在获准额外调用后，在已受信任的项目目录跑。不要为了验证授予信任、放宽权限或更改安全设置。不能限制工具或安全取得结果时跳过。“复述规则”指让它不用工具，原样说出某条规则；说不出只说明本次未能复述。缺日志时加载情况未知。
 
 | Agent | 单次命令 | 常驻开销取哪几个数 | 留不留会话 |
 |---|---|---|---|
 | Claude Code | `claude -p --no-session-persistence "<问题>"` | 用脚本的 `base`，不用这条 | 不留 |
 | Codex | `codex exec --ephemeral "<问题>"` | 用脚本的 `base`，不用这条 | 不留 |
 | AGY | `agy -p "<问题>" --output-format json` | `usage.input_tokens + usage.cache_read_tokens` | 留 |
-| Cursor | `cursor-agent -p "<问题>" --output-format json --trust` | `usage.inputTokens` 和 `usage.cacheReadTokens` 两个都写，不相加（是否重叠未证实）；改前改后各比各的 | 留 |
+| Cursor | `cursor-agent -p "<问题>" --output-format json` | `usage.inputTokens` 和 `usage.cacheReadTokens` 两个都写，不相加（是否重叠未证实）；改前改后各比各的 | 留 |
 | Grok Build | `grok -p "<问题>" --output-format json`（未实测） | 不量 | 留 |
 | Kimi Code | `kimi -p "<问题>"`（未实测） | 不量 | 留 |
 | Qoder | `qodercli -p "<问题>" --output-format json`（未实测） | 不量 | 留 |

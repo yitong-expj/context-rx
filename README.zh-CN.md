@@ -1,8 +1,8 @@
-<!-- 文档版本：4.5 ｜ 最后更新：2026-12-20 -->
+<!-- 文档版本：5.4 ｜ 最后更新：2026-12-21 -->
 
 # context-rx（上下文体检）
 
-[![version](https://img.shields.io/badge/version-39.4-blue)](CHANGELOG.md) [![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) [![python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#要先装什么) [![works with Claude Code | Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-D97757)](#安装) [![rules check: AGY | Cursor | Grok | Kimi | Qoder](https://img.shields.io/badge/rules%20check-AGY%20%7C%20Cursor%20%7C%20Grok%20%7C%20Kimi%20%7C%20Qoder-8A8A8A)](#要先装什么) [![skills.sh](https://skills.sh/b/yitong-expj/context-rx)](https://skills.sh/yitong-expj/context-rx/context-rx)
+[![version](https://img.shields.io/badge/version-40.3-blue)](CHANGELOG.md) [![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) [![python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#要先装什么) [![works with Claude Code | Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-D97757)](#安装) [![rules check: AGY | Cursor | Grok | Kimi | Qoder](https://img.shields.io/badge/rules%20check-AGY%20%7C%20Cursor%20%7C%20Grok%20%7C%20Kimi%20%7C%20Qoder-8A8A8A)](#要先装什么) [![skills.sh](https://skills.sh/b/yitong-expj/context-rx)](https://skills.sh/yitong-expj/context-rx/context-rx)
 
 [English](README.md)
 
@@ -11,6 +11,8 @@
 ![旧版体检报告，得分 52，主要开销来自会话长度和启动输入](assets/report-zh.webp)
 
 <sub>旧版报告示例，项目名和路径已替换。新版将图中的“体检分”称为“用量分”。</sub>
+
+这是个人维护的社区技能。下方命令从 GitHub 默认分支安装，内容可能变化。安装前先核对仓库和脚本。要固定版本，请按[安装](#安装)中的手动步骤操作。
 
 ```bash
 npx skills add yitong-expj/context-rx -g -a claude-code -a codex
@@ -44,7 +46,7 @@ Claude Code 和 Codex 会生成离线 HTML 报告及配套 JSON。**用量分**�
 ```
 
 1. **先看方案。** 助手检查最近 30 天的可见日志和相关规则。查看具体改法可回复“明细 4”。下文用第 4 项举例，请用你自己报告里的编号。
-2. **选定改动。** 回复“执行 4”只选这一项。“全部执行”仅包含原方案明确推荐的自动执行项。MCP 服务或技能即使零调用，也要核对依赖、加载方式和其他项目的使用情况。建议保留或待确认的工具不会批量停用。
+2. **选定改动。** 回复“执行 4”只选这一项。“全部执行”仅包含本项目明确推荐的自动执行项。全局和共享改动需要逐项确认。MCP 服务或技能即使零调用，也要核对依赖、加载方式和其他项目的使用情况。建议保留或待确认的工具不会批量停用。
 3. **决定测什么。** 助手会列出受影响的规则、对应编号和预计新增的会话数。若要比较启动输入，请在写入前从项目根目录新开会话，只发 `只回复 OK。`。收到回复后回到原会话。只关心规则时，可以说“只核对规则，不测启动输入”。
 4. **核对改动。** 助手先固定判据和问题，取得改前结果并备份，再按授权修改。测启动输入时，写入后请用相同入口、目录、模型和客户端版本再开一个会话，发送相同首句。回到原会话说“开好了”。缺样本时显示待复测，条件不一致时只列观测值。
 5. **先处理退步。** 助手用独立会话按原题复测。例如，改前能说出审批人和唯一例外，改后漏掉审批人，即使输入减少也应暂停第 4 项。你可以先要求查看恢复范围，再决定是否[按编号撤销](#撤销和卸载)。
@@ -80,20 +82,18 @@ Claude Code 和 Codex 会生成离线 HTML 报告及配套 JSON。**用量分**�
 npx skills add yitong-expj/context-rx -g -a claude-code -a codex
 ```
 
-不用 Node 时，手动把整个 `context-rx` 目录放到技能目录里：
+手动安装无需 Node。请按表格下方的步骤核验版本，再将已核验的技能文件放到选定的目录。
 
 | Agent | 用户级（所有项目都能用） | 只在某个项目里用 |
 |---|---|---|
 | Claude Code | `~/.claude/skills/context-rx/` | `<项目>/.claude/skills/context-rx/` |
 | Codex | `~/.agents/skills/context-rx/` | `<项目>/.agents/skills/context-rx/` |
 
-例如：
+手动安装时，请在空目录中获取你已审核的版本。以下示例使用 40.3。先将完整提交号与可信来源中的记录比对。确认一致后，仅将技能文件复制到上表中的一个空目录，排除 `.git`。已有安装时先备份，避免覆盖受管理的链接。
 
 ```bash
-git clone --depth 1 https://github.com/yitong-expj/context-rx.git
-rm -rf context-rx/.git
-mkdir -p ~/.claude/skills
-cp -R context-rx ~/.claude/skills/context-rx
+git clone --depth 1 --branch v40.3 https://github.com/yitong-expj/context-rx.git
+git -C context-rx rev-parse HEAD
 ```
 
 装到 Codex 的那份（`~/.agents/skills/`），AGY、Cursor、Grok Build、Kimi Code 也读得到。Qoder 要另装：命令末尾加 `-a qoder`，或手动放到 `~/.qoder/skills/context-rx/`。
@@ -102,7 +102,7 @@ cp -R context-rx ~/.claude/skills/context-rx
 
 ### 验证安装
 
-1. 在终端运行下面这条命令。装到哪个 Agent，就会打出那一行版本号，例如 `version: "39.4"`：
+1. 在终端运行下面这条命令。装到哪个 Agent，就会打出那一行版本号，例如 `version: "40.3"`：
 
    ```bash
    grep -H 'version:' ~/.claude/skills/context-rx/SKILL.md ~/.agents/skills/context-rx/SKILL.md
@@ -135,13 +135,13 @@ cp -R context-rx ~/.claude/skills/context-rx
 
 ## 它会改什么，不会改什么
 
-只改你同意的项。可能改到：项目的 AGENTS.md、CLAUDE.md，Claude Code 的 MEMORY.md，Claude Code 和 Codex 的设置文件（停用工具、MCP、技能，开工具搜索）。
+只改你同意的项。可能改到：项目的 AGENTS.md、CLAUDE.md，Claude Code 的 MEMORY.md，经核实的 Claude Code 工具搜索开关或 Codex 项目已有 MCP 服务的启用开关。其他配置和权限由你自行处理。
 
 它不会：
 
 - 删除任何文件；
 - 做 Git 提交或推送；
-- 在“全部执行”中跨项目停用共享工具。
+- 在“全部执行”中改动全局设置、共用守则或用户级技能。
 
 ## 和 context-xray 有什么不同
 
@@ -158,7 +158,8 @@ cp -R context-rx ~/.claude/skills/context-rx
 
 ## 数据和隐私
 
-- Python 脚本在本机读取日志和必要配置。核对工具使用情况时，可能读取同一助手在其他项目的本机日志。独立问答仍通过你的模型服务处理，会产生额外用量。
+- 配置检查在本机解析指定来源，只返回工具搜索开关状态或已知 MCP 服务的登记状态。Codex 的 TOML 检查需要 Python 3.11 及以上。无法核实时跳过相关改动，不要粘贴配置原文。
+- Python 脚本在本机读取日志。核对工具使用情况时，可能读取同一助手在其他项目的本机日志。独立问答仍通过你的模型服务处理，会产生额外用量。
 - 报告保存在 `~/.local/state/context-rx/reports/`，备份保存在 `~/.local/state/context-rx/backups/`。请保留 HTML 和配套 JSON。复查另存报告。
 - 报告可能包含项目路径、模型名和规则摘要。备份可能包含原始配置。分享前先检查内容，避免泄露密钥、内部地址或敏感规则。核对问题请使用代号。
 - 助手负责判断回答是否符合原判据，并提供脱敏的任务证据。脚本检查记录和范围，无法独立确认回答含义、授权或证据真伪。
@@ -172,13 +173,15 @@ cp -R context-rx ~/.claude/skills/context-rx
 **退回技能版本。** 切换版本不会撤销项目改动。需要按编号恢复时，请先在当前版本处理。
 
 1. 把已安装的目录或链接移到技能目录外备份。
-2. 在空目录运行 `git clone --depth 1 --branch v38.1 https://github.com/yitong-expj/context-rx.git`。
+2. 在空目录运行 `git clone --depth 1 --branch v39.4 https://github.com/yitong-expj/context-rx.git`。
 3. 按[手动安装步骤](#安装)处理克隆目录，复制到原安装位置。
 4. 新开会话，核对版本。
 
 **卸载。** 从技能目录移除 `context-rx`。本地报告和备份会继续保留。
 
 ## 已知限制
+
+- 技能调用统计仅接受最长 96 字符的常规 ASCII 标识。重新检查 Markdown 时会跳过链接和超过 2 MiB 的文件。缺少记录不能证明未使用。
 
 - 它读的是 Claude Code、Codex 内部的会话日志格式。工具升级后格式可能变，数字就会不准。
 - 提示词是中文写的。回复和报告支持中文、英文；英文文字没有经过英语母语者审读，欢迎指正。
