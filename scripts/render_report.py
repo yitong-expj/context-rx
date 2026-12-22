@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# 版本：10.3 ｜ 更新时间：2026-12-21
+# 版本：11.2 ｜ 更新时间：2026-12-22
 """体检报告：算等级、和业界比、改完预计，出一份离线 HTML（和同名 JSON），终端只打几行摘要。
 只读日志，只写报告文件。只数 token 和次数，不折算钱。
 
@@ -1126,11 +1126,16 @@ def gain(i, d, init=False):
 FIX_KEYS = {'memory': ('base', 'memory'), 'rules': ('base', 'rule'), 'tool': ('base',), 'mcp': ('base', 'mcp'), 'skills': ('base',),
             'cache1h': ('hit', 'breaks', 'ttl'), 'compact': ('ctx', 'compact'), 'subagent': ('sub',)}
 # 没有改法、或改完还不够时的默认说法；清单 fixes 里写了就用清单的
-def fix_text():
-    use = L('一个任务开一个会话；换任务前先 /clear。这个靠用法，改文件解决不了。',
-            'Use one session per task; run /clear before switching tasks. This depends on how you work; editing files cannot fix it.')
-    away = L('离开久了再回来，先 /clear 或新开会话，别让整段对话重新写入。',
-             'After a long break, run /clear or start a new session first, so the whole conversation is not written again.')
+def session_command(agent):
+    return '/clear' if agent == 'claude' else '/new'
+
+
+def fix_text(agent):
+    cmd = session_command(agent)
+    use = L(f'一个任务开一个会话，换任务前先用 {cmd}。这个靠用法，改文件解决不了。',
+            f'Use one session per task. Run {cmd} before switching tasks. This depends on how you work. Editing files cannot fix it.')
+    away = L(f'离开久了再回来，先用 {cmd} 或新开会话，别让整段对话重新写入。',
+             f'After a long break, run {cmd} or start a new session first, so the whole conversation is not written again.')
     return {'base': L('这个项目里能改的都查过了。剩下的来自 Claude Code 自带的说明和全局配置（全局规则、技能、MCP），要改全局配置才能再降。',
                       'Everything changeable in this project was checked. The rest comes from Claude Code\'s own prompts and global settings '
                       '(global rules, skills, MCP). Only global changes can lower it further.'),
@@ -1199,6 +1204,7 @@ def plan_todos(probs, items, fixes, checked, d):
     """待做：清单里的项（改文件）＋用法（你来做）＋全局（你定）＋复查。返回 (待做列表, 每个问题的解决思路片段)。"""
     todos, idea, habit, recheck = [], {}, {}, None
     by_no = {}
+    defaults = fix_text(d.get('agent'))
     for pn, r in enumerate(probs, 1):
         k = rkey(r)
         fx = fixes.get(r['key']) or fixes.get(k)
@@ -1237,8 +1243,8 @@ def plan_todos(probs, items, fixes, checked, d):
                 head = L(f'改完约 {TOK(after)}，仍高于基准值。', f'About {TOK(after)} after the changes, still above the baseline. ') if mine \
                     else L('项目里没有值得删的。', 'Nothing in the project is worth deleting. ')
                 seg += [(head + L('要再降，得清理全局配置，见', 'To go lower, clean up global settings; see '),), t, (L('。', '. '),)]
-        elif text or fix_text().get(k):
-            tx = text or fix_text()[k]
+        elif text or defaults.get(k):
+            tx = text or defaults[k]
             t = habit.get(tx)
             if not t:
                 act, rest_ = first_sentence(tx)   # 待做标题只留第一句动作，其余放说明
@@ -1263,6 +1269,26 @@ def plan_todos(probs, items, fixes, checked, d):
         else:
             t['no'], nxt = nxt, nxt + 1
     return todos, idea
+
+class IncompleteTodos(ValueError):
+    """分析引用或已核准进入报告的方案项在待做清单中缺失。"""
+
+
+def check_todos(todos, idea, items):
+    # plan_todos 让分析段与待做表共享同一对象。多条分析可以引用同一项。
+    by_no = {str(t['no']): t for t in todos}
+    refs = (part for seg in idea.values() for part in seg if isinstance(part, dict))
+    if len(by_no) != len(todos) or any(by_no.get(str(t['no'])) is not t for t in refs):
+        raise IncompleteTodos
+    # 未关联分析的文件改动也应保留。这里只核对工具审查和门槛过滤后的方案。
+    files = [t for t in todos if t['kind'] == 'file']
+    if len(files) != len(items):
+        raise IncompleteTodos
+    for item in items:
+        row = by_no.get(str(item['no']))
+        if not row or row['kind'] != 'file' or row['item'] is not item:
+            raise IncompleteTodos
+
 
 def idea_html(seg):
     return ''.join(f'<a href="#todo-{E(str(x["no"]))}">{L("待做第 ", "to-do ")}{E(str(x["no"]))}{L(" 项", "")}</a>' if isinstance(x, dict) else E(x[0]) for x in seg)
@@ -1326,7 +1352,7 @@ def cmd_html(x):
 
 def todo_html(todos, probs, d):
     """待确认的项单列，不计入自动执行。"""
-    cmd = '/clear' if d['agent'] == 'claude' else '/new'
+    cmd = session_command(d['agent'])
     agent = 'Claude Code' if d['agent'] == 'claude' else 'Codex'
     when = (datetime.strptime(d['generated'][:10], '%Y-%m-%d') + timedelta(days=d['days'])).date() if d.get('generated') else None
     groups = {ty: [] for ty in TODO_TYPE}
@@ -1743,6 +1769,7 @@ def tab1_check(d):
     probs = [] if before else [r for r in cards if r['flag'] in BAD + ('na', 'fixed')]
     pn_of = {rkey(r): n for n, r in enumerate(probs, 1)}
     todos, idea = plan_todos(probs, items, fixes, plan.get('checked'), d) if probs or items else ([], {})
+    check_todos(todos, idea, items)
     if before:
         S.append(sec(L('改前改后', 'Before and after')) + f'<div class="card panel">{compare(d)}</div></section>')
     s = sec(L('分析', 'Analysis')) if probs else sec(L('检查结果', 'Check results'))
@@ -2771,6 +2798,12 @@ def main():
     for src in filter(None, sources):
         if any(os.path.exists(dest) and os.path.samefile(src, dest) for dest in (out, output_json)):
             ap.error(L('输出会覆盖原报告或证据，请另选文件名。', 'Choose another output name to preserve prior evidence.'))
+    # 先生成并核对完整内容，失败时不创建或截断报告。
+    try:
+        rendered = page(d, mode)
+    except IncompleteTodos:
+        ap.error(L('待做清单不完整。请直接运行原版 render_report.py，保留全部建议。',
+                   'Incomplete to-do list. Run the original render_report.py directly and keep all suggestions.'))
     os.makedirs(os.path.dirname(out), exist_ok=True)
     if a.recheck:
         # 两个路径均独占创建后再写，防止检查后出现的新文件被截断。
@@ -2783,13 +2816,13 @@ def main():
                         os.unlink(out)
                     raise
                 with data_file:
-                    html_file.write(page(d, mode))
+                    html_file.write(rendered)
                     json.dump(d, data_file, ensure_ascii=False, indent=1)
         except FileExistsError:
             ap.error(L('复查须另存新报告。', 'Save the recheck as a new report.'))
     else:
         with open(out, 'w', encoding='utf-8') as fh:
-            fh.write(page(d, mode))
+            fh.write(rendered)
         with open(output_json, 'w', encoding='utf-8') as fh:
             json.dump(d, fh, ensure_ascii=False, indent=1)
     home = os.path.expanduser('~')

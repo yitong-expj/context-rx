@@ -1,6 +1,18 @@
-<!-- 文档版本：5.4 ｜ 最后更新：2026-12-21 -->
+<!-- 文档版本：6.1 ｜ 最后更新：2026-12-22 -->
 
 # Changelog
+
+## 41.2 - 2026-12-22
+
+- Checkups now verify that the to-do list includes the plan items that passed review and the suggestions referenced in the analysis. If this check fails, the script stops before writing either report file.
+- Scoped checkups keep the script’s extra suggestions visible and label their relevance separately. If the report would require access outside the permitted scope, the agent skips it and explains why.
+- The default session advice uses the same command in the title and the instructions for each agent.
+
+---
+
+- 体检脚本会核对通过筛选的方案项和分析中引用的建议。待做清单不完整时，脚本会在写入 HTML 和 JSON 前停止。
+- 专项体检保留脚本补充的建议，另行说明适用范围。生成报告需要读取未授权的数据时，助手会跳过报告并说明原因。
+- 新会话建议的标题和操作步骤统一使用当前助手对应的命令。
 
 ## 40.3 - 2026-12-21
 

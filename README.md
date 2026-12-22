@@ -1,8 +1,8 @@
-<!-- Version: 5.4 | Updated: 2026-12-21 -->
+<!-- Version: 6.1 | Updated: 2026-12-22 -->
 
 # context-rx
 
-[![version](https://img.shields.io/badge/version-40.3-blue)](CHANGELOG.md) [![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) [![python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#requirements) [![works with Claude Code | Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-D97757)](#install) [![rules check: AGY | Cursor | Grok | Kimi | Qoder](https://img.shields.io/badge/rules%20check-AGY%20%7C%20Cursor%20%7C%20Grok%20%7C%20Kimi%20%7C%20Qoder-8A8A8A)](#requirements) [![skills.sh](https://skills.sh/b/yitong-expj/context-rx)](https://skills.sh/yitong-expj/context-rx/context-rx)
+[![version](https://img.shields.io/badge/version-41.2-blue)](CHANGELOG.md) [![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) [![python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#requirements) [![works with Claude Code | Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-D97757)](#install) [![rules check: AGY | Cursor | Grok | Kimi | Qoder](https://img.shields.io/badge/rules%20check-AGY%20%7C%20Cursor%20%7C%20Grok%20%7C%20Kimi%20%7C%20Qoder-8A8A8A)](#requirements) [![skills.sh](https://skills.sh/b/yitong-expj/context-rx)](https://skills.sh/yitong-expj/context-rx/context-rx)
 
 [中文](README.zh-CN.md)
 
@@ -35,7 +35,7 @@ context-rx lists possible changes and estimates their impact. You choose what to
 | Recheck | Review everyday usage and task evidence about a week after a change | "token checkup recheck" |
 | Usage data only | Inspect usage over a specific period | "usage data only, from 11-20 to 12-06" |
 
-Claude Code and Codex produce an offline HTML report and a companion JSON file. The **usage score** measures token usage. Fewer than 50 messages yield no score. With 50–299 messages, treat it as a rough guide. Review critical rules separately, even if the score improves.
+Claude Code and Codex normally produce an offline HTML report and a companion JSON file. If generating the report would require reading data outside the permitted scope, the agent skips it and explains why. The **usage score** measures token usage. Fewer than 50 messages yield no score. With 50–299 messages, treat it as a rough guide. Review critical rules separately, even if the score improves.
 
 ## See it work
 
@@ -89,10 +89,10 @@ Manual installation does not require Node. Follow the verification steps below t
 | Claude Code | `~/.claude/skills/context-rx/` | `<project>/.claude/skills/context-rx/` |
 | Codex | `~/.agents/skills/context-rx/` | `<project>/.agents/skills/context-rx/` |
 
-For a manual install, fetch the release you reviewed in an empty directory. This example uses 40.3. Compare the full commit ID with a trusted record. Once verified, copy the skill files, excluding `.git`, to an empty destination from the table. Back up existing installations first and preserve managed links.
+For a manual install, fetch the release you reviewed in an empty directory. This example uses 41.2. Compare the full commit ID with a trusted record. Once verified, copy the skill files, excluding `.git`, to an empty destination from the table. Back up existing installations first and preserve managed links.
 
 ```bash
-git clone --depth 1 --branch v40.3 https://github.com/yitong-expj/context-rx.git
+git clone --depth 1 --branch v41.2 https://github.com/yitong-expj/context-rx.git
 git -C context-rx rev-parse HEAD
 ```
 
@@ -102,7 +102,7 @@ Then start a new session.
 
 ### Check the install
 
-1. Run this command in a terminal. It prints one version line for each agent you installed it for, for example `version: "40.3"`:
+1. Run this command in a terminal. It prints one version line for each agent you installed it for, for example `version: "41.2"`:
 
    ```bash
    grep -H 'version:' ~/.claude/skills/context-rx/SKILL.md ~/.agents/skills/context-rx/SKILL.md
@@ -173,7 +173,7 @@ Automatic recovery covers eligible existing regular `.md` and `.mdc` files on PO
 **Roll back the skill.** Changing the skill version leaves project edits in place. If you need to undo a numbered change, handle it before switching versions.
 
 1. Move the installed folder or link to a backup location outside the skills folders.
-2. In an empty directory, run `git clone --depth 1 --branch v39.4 https://github.com/yitong-expj/context-rx.git`.
+2. In an empty directory, run `git clone --depth 1 --branch v40.3 https://github.com/yitong-expj/context-rx.git`.
 3. Follow the [manual installation steps](#install) for the cloned directory and copy it to the original install location.
 4. Start a new session and check the version.
 

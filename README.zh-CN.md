@@ -1,8 +1,8 @@
-<!-- 文档版本：5.4 ｜ 最后更新：2026-12-21 -->
+<!-- 文档版本：6.1 ｜ 最后更新：2026-12-22 -->
 
 # context-rx（上下文体检）
 
-[![version](https://img.shields.io/badge/version-40.3-blue)](CHANGELOG.md) [![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) [![python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#要先装什么) [![works with Claude Code | Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-D97757)](#安装) [![rules check: AGY | Cursor | Grok | Kimi | Qoder](https://img.shields.io/badge/rules%20check-AGY%20%7C%20Cursor%20%7C%20Grok%20%7C%20Kimi%20%7C%20Qoder-8A8A8A)](#要先装什么) [![skills.sh](https://skills.sh/b/yitong-expj/context-rx)](https://skills.sh/yitong-expj/context-rx/context-rx)
+[![version](https://img.shields.io/badge/version-41.2-blue)](CHANGELOG.md) [![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) [![python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#要先装什么) [![works with Claude Code | Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-D97757)](#安装) [![rules check: AGY | Cursor | Grok | Kimi | Qoder](https://img.shields.io/badge/rules%20check-AGY%20%7C%20Cursor%20%7C%20Grok%20%7C%20Kimi%20%7C%20Qoder-8A8A8A)](#要先装什么) [![skills.sh](https://skills.sh/b/yitong-expj/context-rx)](https://skills.sh/yitong-expj/context-rx/context-rx)
 
 [English](README.md)
 
@@ -35,7 +35,7 @@ context-rx 先列出可以精简的内容和预计收益。你选定改动后，
 | 复查 | 修改约 7 天后，想看日常用量和实际任务表现 | “复查” |
 | 只看数据 | 只想看用量 | “只看数据分析，从 11-20 到 12-06” |
 
-Claude Code 和 Codex 会生成离线 HTML 报告及配套 JSON。**用量分**只衡量 token 使用情况。少于 50 条消息时不打分，50–299 条时分数仅供参考。即使分数提高，也要单独核对关键规则。
+Claude Code 和 Codex 默认生成离线 HTML 报告及配套 JSON。生成报告需要读取未授权的数据时，助手会跳过报告并说明原因。**用量分**只衡量 token 使用情况。少于 50 条消息时不打分，50–299 条时分数仅供参考。即使分数提高，也要单独核对关键规则。
 
 ## 看它怎么工作
 
@@ -89,10 +89,10 @@ npx skills add yitong-expj/context-rx -g -a claude-code -a codex
 | Claude Code | `~/.claude/skills/context-rx/` | `<项目>/.claude/skills/context-rx/` |
 | Codex | `~/.agents/skills/context-rx/` | `<项目>/.agents/skills/context-rx/` |
 
-手动安装时，请在空目录中获取你已审核的版本。以下示例使用 40.3。先将完整提交号与可信来源中的记录比对。确认一致后，仅将技能文件复制到上表中的一个空目录，排除 `.git`。已有安装时先备份，避免覆盖受管理的链接。
+手动安装时，请在空目录中获取你已审核的版本。以下示例使用 41.2。先将完整提交号与可信来源中的记录比对。确认一致后，仅将技能文件复制到上表中的一个空目录，排除 `.git`。已有安装时先备份，避免覆盖受管理的链接。
 
 ```bash
-git clone --depth 1 --branch v40.3 https://github.com/yitong-expj/context-rx.git
+git clone --depth 1 --branch v41.2 https://github.com/yitong-expj/context-rx.git
 git -C context-rx rev-parse HEAD
 ```
 
@@ -102,7 +102,7 @@ git -C context-rx rev-parse HEAD
 
 ### 验证安装
 
-1. 在终端运行下面这条命令。装到哪个 Agent，就会打出那一行版本号，例如 `version: "40.3"`：
+1. 在终端运行下面这条命令。装到哪个 Agent，就会打出那一行版本号，例如 `version: "41.2"`：
 
    ```bash
    grep -H 'version:' ~/.claude/skills/context-rx/SKILL.md ~/.agents/skills/context-rx/SKILL.md
@@ -173,7 +173,7 @@ git -C context-rx rev-parse HEAD
 **退回技能版本。** 切换版本不会撤销项目改动。需要按编号恢复时，请先在当前版本处理。
 
 1. 把已安装的目录或链接移到技能目录外备份。
-2. 在空目录运行 `git clone --depth 1 --branch v39.4 https://github.com/yitong-expj/context-rx.git`。
+2. 在空目录运行 `git clone --depth 1 --branch v40.3 https://github.com/yitong-expj/context-rx.git`。
 3. 按[手动安装步骤](#安装)处理克隆目录，复制到原安装位置。
 4. 新开会话，核对版本。
 
