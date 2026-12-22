@@ -3,7 +3,7 @@ name: context-rx
 description: "仅在用户显式调用时使用：给 Agent 做上下文体检、开瘦身方案（Context Rx，Rx 是处方），按情况选一段现成的提示词。初始化时先配好 Agent（Claude Code、Codex、AGY、Cursor、Grok Build、Kimi Code、Qoder）的全局守则，再给项目写 AGENTS.md；或给用了一段时间的项目做指令体检和省 token（读不读得到、重复、超限、按目录分层、没用的或放错级别的 MCP 和技能、没用的内置工具、工具搜索、缓存命中和击穿）；也可以只看用量数据，可指定时间段。Claude Code、Codex 默认出离线 HTML 报告，其余 Agent 只查规则；先给方案，经同意再改，有备份可撤销。"
 disable-model-invocation: true
 metadata:
-  version: "41.2"
+  version: "41.3"
   updated: "2026-12-22"
 ---
 
@@ -51,7 +51,9 @@ metadata:
 
 当前 Agent：用户点名的那个；没点名时，就是正在运行本 Skill 的这个，看系统提示里的产品名判断。支持七个：Claude Code、Codex、AGY（Antigravity）、Cursor、Grok Build、Kimi Code、Qoder。定下以后读 [references/agents.md](references/agents.md)，只看这个 Agent 那一行：它的规则文件、技能目录、MCP 配置、单次命令，以及能不能量 token。只有 Claude Code、Codex 能运行这些脚本；其余几个只查规则，不出 HTML 报告。判不出，或用户一句话里提到几个 Agent，先问这次管哪一个。
 
-整次运行只量、只查、只改当前 Agent 和当前项目：不跑别的 Agent 的命令，不读它们的日志，不给它们出改动项。例外：为合并守则（agent-init.md），可以只读别的 Agent 的守则文件，不读其配置；在 AGY 里数共用技能的用量（optimize.md 第 1 节），可以只读 Claude Code、Codex 的日志。量不了 token 的 Agent 不借别的 Agent 的日志来量。
+默认只统计当前项目。日志识别需读取会话归属。用户明确授权核对具体工具的跨项目使用时，才可在生成方案报告时加 `--cross-project`，仅汇总这些工具的调用次数。未获准时，其他项目用量未知，不能当作零次。
+
+只处理当前 Agent 和当前项目。不跑别的 Agent 的命令，不读它们的日志，不给它们出改动项。例外：为合并守则（agent-init.md），可以只读别的 Agent 的守则文件，不读其配置；AGY 仅可按 optimize.md 第 1 节核对本项目共用技能的使用情况。量不了 token 的 Agent 不借别的 Agent 的日志来量。
 
 用户只要看数据（“只看数据分析”“看看用量”“usage data only”，可带时间段）：不查问题、不出方案，照 [references/report.md](references/report.md)“只看数据”跑一次脚本，照抄终端结论两行，结束。当前 Agent 量不了 token 时，只回一句“<Agent> 量不了 token，只能查规则”，结束。
 
@@ -59,7 +61,7 @@ metadata:
 
 用户要求“撤销 N”“恢复第 N 项”或“undo N”时，先读 [按编号恢复](references/recovery.md)。只核对原批次、原助手、原项目和点名项。出现退步时先暂停相关操作。恢复授权独立于改动授权。不要直接覆盖。
 
-用户回复“执行 N”“全部执行”或英文同义指令时，读 [references/apply.md](references/apply.md)。只按当前项目、当前 Agent 刚展示的方案执行。“全部执行”只包含范围明确为本项目、建议代码严格等于 ✅ 的自动执行项。缺少范围、范围冲突或目标无法核实时不批量执行。全局或共享改动须先说明影响、备份和恢复方法，再由用户按项明确同意。待确认项和脚本补充的建议都不包含在内。停用或迁移 MCP、技能前，按 [低频工具核对](references/optimize.md) 检查依赖与范围。报告脚本通过 `scripts/tool_review.py` 排除建议保留和待确认项。旧方案缺少核对结果时先重查。
+用户回复“执行 N”“全部执行”或英文同义指令时，读 [references/apply.md](references/apply.md)。只按当前项目、当前 Agent 刚展示的方案执行。“全部执行”只包含范围明确为本项目、建议代码严格等于 ✅ 的自动执行项。只允许 rules、memory、已核对通过的 mcp 和 skills 进入批量。其他、未知类型、范围不明、范围冲突或目标无法核实时不批量执行。子代理只读建议限 Read、Glob、Grep，不把 Bash 当作只读工具。全局或共享改动须先说明影响、备份和恢复方法，再由用户按项明确同意。待确认项和脚本补充的建议都不包含在内。停用或迁移 MCP、技能前，按 [低频工具核对](references/optimize.md) 检查依赖与范围。报告脚本通过 `scripts/tool_review.py` 排除建议保留和待确认项。旧方案缺少核对结果时先重查。
 
 其余按顺序判断：
 

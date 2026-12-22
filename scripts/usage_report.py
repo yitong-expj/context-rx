@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-# 版本：7.2 ｜ 更新时间：2026-12-21
+# 版本：8.3 ｜ 更新时间：2026-12-22
 """体检用的只读统计（只用标准库）：常驻开销、读到的指令文件、常驻工具、30 天用量、
-在哪几个项目用过、缓存命中与击穿。只输出数字、时间、名字、路径和类别，
+本项目调用次数、缓存命中与击穿。只输出数字、时间、名字、路径和类别，
 不输出会话正文、系统提示原文和配置值。
 
 用法：
@@ -14,7 +14,7 @@
   files  最近一个会话读到的指令文件（instructions 附件）和字节数，MEMORY.md 被截断时写截掉几行；窗口内各文件被几个会话读到。
   tools  最近一个会话每次请求都带的工具（defer_loading 为 false），按大小排；MCP 按服务合计。
   usage  30 天用量，按每次调用自己的时间算（一直开着的会话也算）：MCP 服务（含子代理）、内置工具、技能（Skill 调用＋手打 /名字）；窗口内 0 次的另给全部日志里的次数。
-  where  本机所有项目里，每个 MCP 服务、技能在哪几个项目用过（项目按日志的 cwd；本项目的子目录、worktree 算本项目）。
+  where  只列本项目目录树内的 MCP 服务及技能调用次数，不返回其他项目的路径和名称。
   cache  缓存命中与击穿：击穿＝一次写入 >= --min（默认 20000）且读取少于上一请求已缓存量的 90%；
          归因从上往下取第一个：压缩 → 过期（间隔超过实际保留时间，按前一条记录分来源）→ 失败后重试
          → 前缀变了（模型/effort/思考、系统提示第几块、常驻工具增减或改动；忽略按需工具）→ 重开会话 → 原因不明。
@@ -85,6 +85,20 @@ def claude_request_id(o, sub=False):
     if not isinstance(m, dict) or m.get('model') == '<synthetic>' or not m.get('usage'):
         return None
     return o.get('requestId') or m.get('id')
+
+def session_scope(path, root):
+    """只定位首个会话目录。目录缺失或无法确认时不进入默认统计。"""
+    for line in jl(path):
+        if '"cwd"' not in line:
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and 'cwd' in row:
+            return project_key(row['cwd'], root)
+    return '不明'
+
 
 def session_meta(path):
     """会话开始时间、cwd、版本、entrypoint、第一次请求的常驻开销。"""
@@ -161,7 +175,7 @@ def latest_session_parts(path):
 
 CMD_RE = re.compile(r'<command-name>/?([^<\s]+)</command-name>')
 
-def count_calls(path, since, to, mcp, builtin, skill, skill_names, sub=False):
+def count_calls(path, since, to, mcp, builtin, skill, skill_names, sub=False, targets=None):
     for line in jl(path):
         if '"tool_use"' not in line and '<command-name>' not in line:
             continue
@@ -177,20 +191,27 @@ def count_calls(path, since, to, mcp, builtin, skill, skill_names, sub=False):
                 if not isinstance(b, dict) or b.get('type') != 'tool_use':
                     continue
                 n = b.get('name') or ''
+                if not isinstance(n, str):
+                    continue
                 if n.startswith('mcp__'):
-                    mcp[n.split('__')[1]] += 1
+                    server = n.split('__')[1]
+                    if skill_id(server) and (targets is None or ('mcp', server.casefold()) in targets):
+                        mcp[server] += 1
                 else:
-                    if not sub:
+                    if targets is None and not sub and skill_id(n):
                         builtin[n] += 1
                     if n == 'Skill':
                         s = (b.get('input') or {}).get('skill')
-                        if skill_id(s):
+                        if skill_id(s) and (targets is None or ('skills', s.casefold()) in targets):
                             skill[s] += 1
         elif o.get('type') == 'user' and not sub:
             c = (o.get('message') or {}).get('content')
             c = c if isinstance(c, str) else json.dumps(c, ensure_ascii=False)
             for m in CMD_RE.findall(c):
-                if is_skill(m, skill_names):
+                if targets is not None:
+                    if skill_id(m) and ('skills', m.casefold()) in targets:
+                        skill[m] += 1
+                elif is_skill(m, skill_names):
                     skill[m] += 1
 
 SKILL_DIRS = [os.path.expanduser('~/.claude/skills')]
@@ -206,7 +227,7 @@ def is_skill(name, skill_names):
 def subagent_files(session_path):
     return glob.glob(session_path[:-len('.jsonl')] + '/subagents/*.jsonl')
 
-WRITE_TOOLS = {'Write', 'Edit', 'MultiEdit', 'NotebookEdit'}
+READ_ONLY_TOOLS = frozenset({'Read', 'Glob', 'Grep'})
 RULE_FILE_RE = re.compile(r'(?:CLAUDE|AGENTS|MEMORY)(?:\.local)?\.md')
 
 def rule_label(path):
@@ -277,15 +298,15 @@ def subagent_info(sf):
     return info
 
 def readonly_general(info):
-    """通用型、整份日志没用过写文件的工具：可以换成只读专用类型的子代理。"""
-    return info['type'] == 'general-purpose' and not (set(info['called']) & WRITE_TOOLS)
+    """只根据明确的读取工具估算。没有调用证据或工具能力未知时不推荐。"""
+    return info['type'] == 'general-purpose' and bool(info['called']) and set(info['called']) <= READ_ONLY_TOOLS
 
 def ro_whitelist(ro):
-    """只读通用型的 tools 白名单：5% 以上的子代理用过的非 MCP 工具，至少留 Read。返回（白名单，每个工具有几个子代理调过）。"""
+    """只读通用型的 tools 白名单：5% 以上的子代理用过的已知读取工具。返回（白名单，每个工具有几个子代理调过）。"""
     used = Counter()
     for i in ro:
-        used.update(set(i['called']))
-    return {k for k, v in used.items() if v >= 0.05 * len(ro) and not str(k).startswith('mcp__')} | {'Read'}, used
+        used.update(set(i['called']) & READ_ONLY_TOOLS)
+    return {k for k, v in used.items() if v >= 0.05 * len(ro)}, used
 
 def ro_target(info, keep_set):
     """能换成只读专用类型的子代理：只读通用型，且只用过白名单里的工具。"""
@@ -294,7 +315,7 @@ def ro_target(info, keep_set):
 def project_key(cwd, root):
     if not isinstance(cwd, str) or not os.path.isabs(cwd):
         return '不明'
-    return '本项目' if under(os.path.realpath(cwd), root) else cwd
+    return '本项目' if under(os.path.realpath(cwd), root) else '其他项目'
 
 
 def claude_project_metas(root):
@@ -302,6 +323,8 @@ def claude_project_metas(root):
     metas = {}
     for d in claude_dirs(root):
         for f in glob.glob(os.path.join(d, '*.jsonl')):
+            if session_scope(f, root) != '本项目':
+                continue
             meta = session_meta(f)
             if project_key(meta['cwd'], root) == '本项目':
                 metas[f] = meta
@@ -350,13 +373,13 @@ def claude_report(a, since, to, out):
             out['files'] = {'最近会话': os.path.basename(latest)[:8], 'entrypoint': metas[latest]['entrypoint'], '读到': [dict({'路径': p, '字节': b}, **({'截断': TRUNC[p]} if p in TRUNC else {})) for p, b in lf or []],
                             '窗口内被几个会话读到': dict(cnt.most_common()), '窗口内会话数': len(in_win)}
         if 'tools' in a.sections and lt is not None:
-            res = [(t.get('name'), len(json.dumps(t, ensure_ascii=False))) for t in lt if not t.get('defer_loading')]
+            res = [(t.get('name'), len(json.dumps(t, ensure_ascii=False))) for t in lt if not t.get('defer_loading') and isinstance(t.get('name'), str)]
             mcp_sz = defaultdict(int)
             for n, s in res:
-                if n and n.startswith('mcp__'):
+                if n and n.startswith('mcp__') and skill_id(n.split('__')[1]):
                     mcp_sz[n.split('__')[1]] += s
             out['tools'] = {'常驻工具数': len(res), '按需工具数': sum(1 for t in lt if t.get('defer_loading')),
-                            '常驻内置工具（字符）': {n: s for n, s in sorted(res, key=lambda x: -x[1]) if not n.startswith('mcp__')},
+                            '常驻内置工具（字符）': {n: s for n, s in sorted(res, key=lambda x: -x[1]) if skill_id(n) and not n.startswith('mcp__')},
                             '常驻 MCP 按服务（字符）': dict(sorted(mcp_sz.items(), key=lambda x: -x[1]))}
 
     if 'usage' in a.sections:
@@ -384,24 +407,27 @@ def claude_report(a, since, to, out):
             1 for f in in_win if metas[f]['base'] and in_window(metas[f]['base_at'], metas[f]['start'], to)
             and project_key(metas[f]['cwd'], root) == '本项目')
         known_skills = set(skill_names or ()) | set(getattr(a, 'review_skills', ()))
-        per = defaultdict(lambda: defaultdict(Counter))  # kind -> name -> cwd -> n
+        per = defaultdict(lambda: defaultdict(Counter))  # kind -> name -> scope -> n
         history = getattr(a, 'review_history', None)
-        for d in glob.glob(os.path.expanduser('~/.claude/projects/*')):
-            for f in glob.glob(os.path.join(d, '*.jsonl')):
-                cwd = metas[f]['cwd'] if f in metas else session_meta(f)['cwd']
-                key = project_key(cwd, root)
-                mcp, builtin, skill = Counter(), Counter(), Counter()
-                count_calls(f, since, to, mcp, builtin, skill, known_skills)
+        targets = getattr(a, 'cross_targets', set())
+        paths = (glob.glob(os.path.expanduser('~/.claude/projects/*/*.jsonl')) if targets else files)
+        for f in paths:
+            key = project_key(metas[f]['cwd'], root) if f in metas else session_scope(f, root)
+            only = None if key == '本项目' else targets
+            if key != '本项目' and not targets:
+                continue
+            mcp, builtin, skill = Counter(), Counter(), Counter()
+            count_calls(f, since, to, mcp, builtin, skill, known_skills, targets=only)
+            for sf in subagent_files(f):
+                count_calls(sf, since, to, mcp, Counter(), skill, known_skills, sub=True, targets=only)
+            if history is not None and key == '本项目':
+                count_calls(f, '', since, history['mcp'], Counter(), history['skills'], known_skills)
                 for sf in subagent_files(f):
-                    count_calls(sf, since, to, mcp, Counter(), skill, known_skills, sub=True)
-                if history is not None and key == '本项目':
-                    count_calls(f, '', since, history['mcp'], Counter(), history['skills'], known_skills)
-                    for sf in subagent_files(f):
-                        count_calls(sf, '', since, history['mcp'], Counter(), history['skills'], known_skills, sub=True)
-                for n, c in mcp.items():
-                    per['MCP'][n][key] += c
-                for n, c in skill.items():
-                    per['技能'][n][key] += c
+                    count_calls(sf, '', since, history['mcp'], Counter(), history['skills'], known_skills, sub=True)
+            for n, c in mcp.items():
+                per['MCP'][n][key] += c
+            for n, c in skill.items():
+                per['技能'][n][key] += c
         out['where'] = {k: {n: dict(v.most_common()) for n, v in sorted(m.items())} for k, m in per.items()}
 
     if not files:
@@ -1131,7 +1157,7 @@ def subagents_claude(files, since, to):
         '项目规则': f"{has('instructions')}/{n} 个带着"}
     res['第一次请求读到缓存'] = f"{sum(1 for i in subs if i['first_read'])}/{n}"
     ro = [i for i in subs if readonly_general(i)]
-    res['通用型里只读的（没用过 Write、Edit）'] = f"{len(ro)}/{sum(1 for i in subs if i['type'] == 'general-purpose')}"
+    res['通用型里只读的（仅见 Read、Glob、Grep）'] = f"{len(ro)}/{sum(1 for i in subs if i['type'] == 'general-purpose')}"
     if not ro:
         return res
     keep_set, used = ro_whitelist(ro)
@@ -1156,11 +1182,11 @@ def subagents_claude(files, since, to):
             rparts[k].append(v * rate)
     gp = sum(1 for i in subs if i['type'] == 'general-purpose')
     res['只读通用型'] = {
-        'tools 白名单（5% 以上的子代理用过，至少留 Read）': sorted(keep_set),
+        'tools 白名单（5% 以上的子代理用过）': sorted(keep_set),
         '少数子代理用过的（这几类照旧用通用型）': {k: f"{v} 个" for k, v in rare.items()},
         '换成只读专用类型，每个开头约少读（估算，中位）': med(est),
         '少读的构成（各项中位；同一方案里停用的工具要从上面扣掉）': {k: med(v) for k, v in sorted(parts.items(), key=lambda x: -statistics.median(x[1]))},
-        '换类型后做不了的（开子代理时分不出这次要不要）': f"通用型 {gp} 个里，用过写文件工具的 {gp - len(ro)} 个、只读但用过白名单外工具的 {len(ro) - len(est)} 个",
+        '换类型后做不了的（开子代理时分不出这次要不要）': f"通用型 {gp} 个里，无法确认只读的 {gp - len(ro)} 个、缺估算依据或用过清单外读取工具的 {len(ro) - len(est)} 个",
         '再加 omitClaudeMd 不带项目规则，每个再少读（估算，中位；读回规则文件的按 0 算）': med(est_md),
         '自己用工具读回规则文件的': f"{nback}/{len(est)}",
         '项目规则的构成（各项中位；同一方案里瘦身的 MEMORY.md 要扣掉）': {k: med(v) for k, v in sorted(rparts.items(), key=lambda x: -statistics.median(x[1]))},
@@ -1172,6 +1198,7 @@ def subagents_claude(files, since, to):
 def codex_report(a, since, to, out):
     root = os.path.realpath(a.project)
     sessions = []
+    targets = getattr(a, 'cross_targets', set())
     mcp_here, where = Counter(), defaultdict(Counter)
     n = inp = cached = 0
     all_recs = []
@@ -1182,12 +1209,18 @@ def codex_report(a, since, to, out):
         recs, last_tc = [], None
         mcp, seen_calls = Counter(), set()
         for line in jl(f):
+            if cwd is None and not targets and '"session_meta"' not in line:
+                continue
             if cwd is None and '"session_meta"' in line:
                 try:
                     o = json.loads(line)
                 except ValueError:
                     continue
+                if o.get('type') != 'session_meta':
+                    continue
                 cwd = (o.get('payload') or {}).get('cwd') or ''
+                if project_key(cwd, root) != '本项目' and not targets:
+                    break
                 start = (o.get('payload') or {}).get('timestamp') or o.get('timestamp')
                 continue
             if '"McpToolCall"' in line:
@@ -1202,7 +1235,8 @@ def codex_report(a, since, to, out):
                         if call in seen_calls:
                             continue
                         seen_calls.add(call)
-                    if isinstance(it.get('server'), str):
+                    if skill_id(it.get('server')) and (project_key(cwd, root) == '本项目'
+                            or ('mcp', it['server'].casefold()) in targets):
                         mcp[it['server']] += 1
                 continue
             here = project_key(cwd, root) == '本项目'

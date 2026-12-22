@@ -1,4 +1,4 @@
-# 版本：3.2 ｜ 更新时间：2026-12-21
+# 版本：4.1 ｜ 更新时间：2026-12-22
 """把已核对的依赖与当前助手的可见用量合并。保留和待确认项没有执行入口。"""
 import argparse
 import re
@@ -6,11 +6,11 @@ from collections import Counter
 from datetime import timedelta
 
 
-def observations(ur, agent, root, since, to, skill_names):
+def observations(ur, agent, root, since, to, skill_names, targets):
     # 复用 where 的调用口径。报告不保存其他项目的目录或完整调用表。
     history = {'skills': Counter(), 'mcp': Counter()}
     args = argparse.Namespace(project=root, sections=['where'], file=None, review_skills=skill_names,
-                              review_history=history)
+                              review_history=history, cross_targets=targets)
     out = {}
     try:
         reader = ur.claude_report if agent == 'claude' else ur.codex_report
@@ -20,7 +20,7 @@ def observations(ur, agent, root, since, to, skill_names):
     return out.get('where', {}), out.get('本项目窗口内有用量的新会话', 0), history
 
 
-def review(plan, agent, root, end, ur, checks, L, min_save):
+def review(plan, agent, root, end, ur, checks, L, min_save, cross_project=False):
     """改写内存中的方案。只保留已通过核对的项目级原候选，不扩大原授权。"""
     tools = [i for i in plan.get('items', []) if i.get('kind') in ('skills', 'mcp')]
     if not tools:
@@ -37,14 +37,14 @@ def review(plan, agent, root, end, ur, checks, L, min_save):
             # 插件服务名经常超过 24 字符，只允许公开工具标识符。
             if re.search(r'(?:^|[.:-])(?:sk|ghp|gho|github_pat)[_-]', data['name'], re.I):
                 raise ValueError
-            if item['kind'] == 'skills' and not ur.skill_id(data['name']):
+            if not ur.skill_id(data['name']):
                 raise ValueError
             counts[item['kind'], data['name'].casefold()] += 1
         if 'reason' in data:
             checks.short(data['reason'])
 
     skills = {i['review']['name'] for i in tools if i['kind'] == 'skills' and i.get('review', {}).get('name')}
-    where, sessions, history = observations(ur, agent, root, since, end.isoformat(), skills) if counts else ({}, 0, {})
+    where, sessions, history = observations(ur, agent, root, since, end.isoformat(), skills, set(counts) if cross_project else set()) if counts else ({}, 0, {})
     results = []
     blocked = set()
     scopes = {'project': L('本项目', 'Project'), 'global': L('全局', 'Global'), 'unknown': L('范围未知', 'Unknown scope')}
@@ -80,7 +80,7 @@ def review(plan, agent, root, end, ur, checks, L, min_save):
         if earlier and not here and coverage == 'sufficient':
             coverage = 'partial'
         other = sum(v for k, v in hits.items() if k not in ('本项目', '不明'))
-        if not other and (not supported or not name or not sessions or hits.get('不明') or coverage != 'sufficient'):
+        if not other and (not cross_project or not supported or not name or not sessions or hits.get('不明') or coverage != 'sufficient'):
             other = None
         reasons = []
         if 'rule' in (deps or []):
@@ -97,6 +97,8 @@ def review(plan, agent, root, end, ur, checks, L, min_save):
             state = 'pending'
             if not name or scope == 'unknown' or loading == 'unknown' or deps is None:
                 reasons.append(L('名称、范围、加载或依赖未核清', 'Incomplete identity, scope, loading or dependency check'))
+            if not cross_project:
+                reasons.append(L('未获准跨项目核对', 'Cross-project check not authorized'))
             if ambiguous:
                 reasons.append(L('服务名与工具分隔符有歧义', 'Ambiguous MCP server name delimiter'))
             if name and counts[kind, name.casefold()] > 1:

@@ -1,6 +1,13 @@
-<!-- 文档版本：6.1 ｜ 最后更新：2026-12-22 -->
+<!-- 文档版本：6.3 ｜ 最后更新：2026-12-22 -->
 
 # Changelog
+
+## 41.3 - 2026-12-22
+
+- Usage counts default to the current project. Cross-project tool checks require explicit permission and report totals for the requested tools. Unknown usage prevents automatic removal.
+- Read-only subagent suggestions include only observed uses of Read, Grep and Glob. Bash and unrecognized tools disqualify a session.
+- Reports require a fresh HTML and JSON pair. Choose a new `--out` filename for each run. New report files are private to the owner.
+- The report script rejects malformed plans and duplicate fields. Only eligible project rules, memory, MCP servers and skills can enter “Apply all”. Approval conflicts and subagent changes require separate decisions.
 
 ## 41.2 - 2026-12-22
 

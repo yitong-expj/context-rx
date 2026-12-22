@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# 版本：11.2 ｜ 更新时间：2026-12-22
+# 版本：11.6 ｜ 更新时间：2026-12-22
 """体检报告：算等级、和业界比、改完预计，出一份离线 HTML（和同名 JSON），终端只打几行摘要。
 只读日志，只写报告文件。只数 token 和次数，不折算钱。
 
@@ -31,6 +31,7 @@
 """
 import argparse, glob, html, importlib.util, json, math, os, re, statistics, subprocess, sys
 from collections import Counter, defaultdict
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
@@ -397,7 +398,7 @@ def retest_result(d, before, changed):
     return result
 
 
-def codex_groups(since, to):
+def codex_groups(since, to, root):
     """按会话 cwd 分组的 Codex 请求记录。"""
     groups = {}
     for f in glob.glob(os.path.expanduser('~/.codex/sessions/*/*/*/rollout-*.jsonl')):
@@ -406,10 +407,16 @@ def codex_groups(since, to):
         cwd, start, base, base_at, recs = None, None, None, None, []
         first_seen = False
         for line in ur.jl(f):
+            if cwd is None and '"session_meta"' not in line:
+                continue
             if cwd is None and '"session_meta"' in line:
                 try:
                     meta = json.loads(line)
+                    if meta.get('type') != 'session_meta':
+                        continue
                     payload = meta.get('payload') or {}
+                    if ur.project_key(payload.get('cwd'), root) != '本项目':
+                        break
                     cwd = payload.get('cwd') or ''
                     start = payload.get('timestamp') or meta.get('timestamp')
                 except ValueError:
@@ -477,7 +484,9 @@ SAVE_KINDS = ('rules', 'memory', 'skills', 'tool', 'mcp')   # 省“每次开会
 def adv(i):
     a = str(i.get('advice', ''))   # advice 是固定代码，不随语言变；英文也认 You do
     # 范围缺失时不能自动执行。全局前缀优先于误填的项目范围。
-    if a == '✅' and (i.get('scope') != 'project'
+    title = i.get('what')
+    if a == '✅' and (not isinstance(title, str) or not title.strip() or not title.isprintable()
+                              or '|' in title or i.get('kind') not in ('rules', 'memory', 'skills', 'mcp') or i.get('scope') != 'project'
                               or re.match(r'\s*(?:全局|global)\s*[:：]', str(i.get('what', '')), re.I)):
         return 'you'
     return 'ok' if a == '✅' else 'bad' if a.startswith('❌') else 'self' if a.startswith(('你来做', 'You do')) else 'you'
@@ -1248,6 +1257,8 @@ def plan_todos(probs, items, fixes, checked, d):
             t = habit.get(tx)
             if not t:
                 act, rest_ = first_sentence(tx)   # 待做标题只留第一句动作，其余放说明
+                # 补充建议也会进入终端表。标题不能换行、插入控制符或增加列。
+                act = ''.join(c if c.isprintable() else ' ' for c in act).replace('|', '｜')
                 t = habit[tx] = {'kind': 'glob' if how == 'glob' else 'use', 'text': act, 'detail': rest_.strip(), 'probs': [], 'key': k,
                                  'steps': fx.get('steps') if isinstance(fx, dict) else None}
                 todos.append(t)
@@ -2498,13 +2509,99 @@ def find_recheck(root, agent, batch=None):
             latest = (key, original, before, start.replace(tzinfo=None).isoformat(), path, after)
     return latest[1:] if latest else None
 
+def read_plan(stream):
+    """只接收报告约定的字段。拒绝重复键，避免前后阶段对同一清单作不同解释。"""
+    def fields(obj, allowed):
+        verification.require(isinstance(obj, dict) and set(obj) <= set(allowed.split()))
+
+    def strings(values):
+        verification.require(isinstance(values, list) and all(isinstance(v, str) for v in values))
+
+    def check_text(obj, names):
+        for key in names.split():
+            if key in obj:
+                verification.require(isinstance(obj[key], str))
+
+    plan = json.load(stream, object_pairs_hook=verification.unique_fields)
+    fields(plan, 'items checked notes causes fixes drafts estimate left_out')
+    for group in ('items', 'checked', 'drafts'):
+        verification.require(isinstance(plan.get(group, []), list))
+    if 'estimate' in plan:
+        verification.require(type(plan['estimate']) is int)
+    strings(plan.get('left_out', []))
+    for row in plan.get('checked', []):
+        fields(row, 'state scope result')
+        check_text(row, 'state scope result')
+    for draft in plan.get('drafts', []):
+        fields(draft, 'name tokens text')
+        check_text(draft, 'name text')
+        verification.require(type(draft.get('tokens', 0)) is int)
+    for section in ('notes', 'causes', 'fixes'):
+        entries = plan.get(section, {})
+        fields(entries, 'base ctx compact hit breaks sub memory mcp')
+        for value in entries.values():
+            if section == 'fixes' and isinstance(value, dict):
+                fields(value, 'how text steps')
+                check_text(value, 'how text')
+                strings(value.get('steps', []))
+            else:
+                verification.require(isinstance(value, str))
+    for item in plan.get('items', []):
+        fields(item, 'no kind scope what why detail risk advice steps save add review')
+        check_text(item, 'kind scope what why detail risk advice')
+        verification.require(item.get('scope','unknown') in ('project','global','unknown'))
+        verification.require(type(item.get('no')) is int and item['no'] > 0)
+        title = item.get('what','')
+        verification.require(title.isprintable() and '|' not in title)
+        strings(item.get('steps', []))
+        verification.require(all(type(item.get(k, 0)) is int for k in ('save','add')))
+        verification.require(item.get('kind') in SAVE_KINDS + ('subagent','rule-fix','other','compact','cache1h'))
+        if 'review' in item:
+            verification.require(item['kind'] in ('mcp','skills') and isinstance(item['review'], dict))
+            scope = item['review'].get('scope', 'unknown')
+            verification.require(item.get('scope', scope) == scope)
+    return plan
+
+
+def write_reports(out, output_json, rendered, data):
+    """只创建新文件。写入或关闭失败时按文件身份清理本次产生的文件。"""
+    parent = Path(out).parent
+    parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if parent.is_symlink():
+        raise OSError('linked output directory')
+    created = []
+
+    def create(path):
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            created.append((path, os.fstat(fd)))
+            return os.fdopen(fd, 'w', encoding='utf-8')
+        except BaseException:
+            os.close(fd)
+            raise
+
+    try:
+        with create(out) as page_file, create(output_json) as data_file:
+            page_file.write(rendered)
+            json.dump(data, data_file, ensure_ascii=False, indent=1)
+    except BaseException:
+        for path, identity in reversed(created):
+            try:
+                if os.path.samestat(identity, os.lstat(path)):
+                    os.unlink(path)
+            except OSError:
+                pass
+        raise
+
+
 def main():
     if sys.argv[1:] == ['--which-lang']:   # 只打印按系统语言选出的 zh 或 en（用户只打了 /context-rx 时，开场用它定语言）
         print(sys_lang())
         return
-    ap = argparse.ArgumentParser(description='体检报告（离线 HTML，只数 token 和次数）')
+    ap = argparse.ArgumentParser(allow_abbrev=False, description='体检报告（离线 HTML，只数 token 和次数）')
     ap.add_argument('--agent', choices=['claude', 'codex'], required=True)
     ap.add_argument('project', nargs='?', default='.')
+    ap.add_argument('--cross-project', action='store_true', help='仅在获准后，汇总清单中工具在其他项目的次数')
     ap.add_argument('--plan', help='待做清单 JSON 文件；- 表示从标准输入读')
     ap.add_argument('--init', action='store_true', help='初始化版：待做清单里带 drafts（草稿）')
     ap.add_argument('--data-only', action='store_true', help='只出数据分析页')
@@ -2623,14 +2720,25 @@ def main():
     days = max(round((P(to) - P(since)).total_seconds() / 86400), 1)
     plan = None
     if a.plan:
-        plan = json.load(sys.stdin if a.plan == '-' else open(a.plan, encoding='utf-8'))
-        numbers = [str(item.get('no', '')) for item in plan.get('items', [])]
-        if len(set(numbers)) != len(numbers) or any(not re.fullmatch('[1-9][0-9]*', n) for n in numbers):
+        if mode == 'data':
+            ap.error(L('纯数据模式不接收方案。', 'Data-only mode cannot accept a plan.'))
+        try:
+            if a.plan == '-':
+                plan = read_plan(sys.stdin)
+            else:
+                with open(a.plan, encoding='utf-8') as stream:
+                    plan = read_plan(stream)
+        except (TypeError, ValueError, OSError, RecursionError):
+            ap.error(L('方案字段、类型或范围无效，请核对清单。', 'Check plan fields, types and scope.'))
+        numbers = [item['no'] for item in plan.get('items', [])]
+        if len(set(numbers)) != len(numbers):
             ap.error(L('清单编号必须是互不重复的正整数。', 'Use unique positive integers for item numbers.'))
+    if a.cross_project and not a.plan:
+        ap.error(L('跨项目核对需要指定方案。', 'Cross-project checks require a plan.'))
     reviews = []
     if mode in ('check', 'init') and plan:
         try:
-            reviews = tool_review.review(plan, a.agent, root, P(to).replace(tzinfo=None), ur, verification, L, MIN_SAVE)
+            reviews = tool_review.review(plan, a.agent, root, P(to).replace(tzinfo=None), ur, verification, L, MIN_SAVE, a.cross_project)
         except (TypeError, ValueError, OverflowError):
             ap.error(L('工具核对字段无效。请检查名称、范围和脱敏证据。', 'Invalid tool review. Check name, scope and redacted evidence.'))
     dropped = drop_small(plan) if mode in ('check', 'init') else []
@@ -2680,7 +2788,7 @@ def main():
             static, mcp = claude_static(root, in_win)
             d = build('claude', root, since, to, m, case_of(m), plan, before, days, A, static=static, mcp=mcp)
     else:
-        groups = codex_groups(since, to)
+        groups = codex_groups(since, to, root)
         mine = [s for cwd, ss in groups.items() if ur.under(cwd, root) for s in ss]
         if controlled:
             mine = [s for s in mine if eligible(s)]
@@ -2732,7 +2840,7 @@ def main():
             sb = before.get('score')
             if 'score' not in before and before.get('since') and before.get('to'):   # 34.1 及以前的报告没打分：按那份报告的时间段从日志补算
                 sb = (score_claude(ur.claude_project_metas(root), before['since'], before['to']) if a.agent == 'claude'
-                      else score_codex([s for cwd, ss in codex_groups(before['since'], before['to']).items() if ur.under(cwd, root) for s in ss], before['since'], before['to']))
+                      else score_codex([s for cwd, ss in codex_groups(before['since'], before['to'], root).items() if ur.under(cwd, root) for s in ss], before['since'], before['to']))
             d['score_before'] = sb if sb and sb.get('n', 0) >= SCORE_MIN else None
     if a.before:
         d['before_path'] = os.path.abspath(a.before)
@@ -2786,7 +2894,9 @@ def main():
     out = a.out or os.path.expanduser(f'~/.local/state/context-rx/reports/{d["project"]}-{a.agent}-{datetime.now().strftime("%Y%m%d-%H%M%S-%f")}.html')
     out = os.path.abspath(out)   # --out 只写文件名时 dirname 是空串，makedirs 会报错
     output_json = os.path.splitext(out)[0] + '.json'
-    sources = [a.before, pending_path, a.rules if a.rules != '-' else None,
+    if not out.lower().endswith('.html'):
+        ap.error(L('请指定新的 .html 文件。', 'Choose a new .html file.'))
+    sources = [a.plan if a.plan != '-' else None, a.before, pending_path, a.rules if a.rules != '-' else None,
                a.behavior if a.behavior != '-' else None]
     if a.recheck:
         for src in (a.before, pending_path):
@@ -2804,27 +2914,11 @@ def main():
     except IncompleteTodos:
         ap.error(L('待做清单不完整。请直接运行原版 render_report.py，保留全部建议。',
                    'Incomplete to-do list. Run the original render_report.py directly and keep all suggestions.'))
-    os.makedirs(os.path.dirname(out), exist_ok=True)
-    if a.recheck:
-        # 两个路径均独占创建后再写，防止检查后出现的新文件被截断。
-        try:
-            with open(out, 'x', encoding='utf-8') as html_file:
-                try:
-                    data_file = open(output_json, 'x', encoding='utf-8')
-                except OSError:
-                    if os.path.samestat(os.fstat(html_file.fileno()), os.lstat(out)):
-                        os.unlink(out)
-                    raise
-                with data_file:
-                    html_file.write(rendered)
-                    json.dump(d, data_file, ensure_ascii=False, indent=1)
-        except FileExistsError:
-            ap.error(L('复查须另存新报告。', 'Save the recheck as a new report.'))
-    else:
-        with open(out, 'w', encoding='utf-8') as fh:
-            fh.write(rendered)
-        with open(output_json, 'w', encoding='utf-8') as fh:
-            json.dump(d, fh, ensure_ascii=False, indent=1)
+    try:
+        write_reports(out, output_json, rendered, d)
+    except (OSError, UnicodeError):
+        ap.error(L('无法安全新建报告。请检查权限并换用未占用的文件名。',
+                   'Cannot create reports safely. Check permissions and use a new filename.'))
     home = os.path.expanduser('~')
     opened = bool(a.open and sys.platform == 'darwin')
     if opened:

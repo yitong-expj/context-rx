@@ -1,8 +1,8 @@
-<!-- 文档版本：6.1 ｜ 最后更新：2026-12-22 -->
+<!-- 文档版本：6.3 ｜ 最后更新：2026-12-22 -->
 
 # context-rx（上下文体检）
 
-[![version](https://img.shields.io/badge/version-41.2-blue)](CHANGELOG.md) [![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) [![python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#要先装什么) [![works with Claude Code | Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-D97757)](#安装) [![rules check: AGY | Cursor | Grok | Kimi | Qoder](https://img.shields.io/badge/rules%20check-AGY%20%7C%20Cursor%20%7C%20Grok%20%7C%20Kimi%20%7C%20Qoder-8A8A8A)](#要先装什么) [![skills.sh](https://skills.sh/b/yitong-expj/context-rx)](https://skills.sh/yitong-expj/context-rx/context-rx)
+[![version](https://img.shields.io/badge/version-41.3-blue)](CHANGELOG.md) [![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) [![python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#要先装什么) [![works with Claude Code | Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-D97757)](#安装) [![rules check: AGY | Cursor | Grok | Kimi | Qoder](https://img.shields.io/badge/rules%20check-AGY%20%7C%20Cursor%20%7C%20Grok%20%7C%20Kimi%20%7C%20Qoder-8A8A8A)](#要先装什么) [![skills.sh](https://skills.sh/b/yitong-expj/context-rx)](https://skills.sh/yitong-expj/context-rx/context-rx)
 
 [English](README.md)
 
@@ -46,7 +46,7 @@ Claude Code 和 Codex 默认生成离线 HTML 报告及配套 JSON。生成报�
 ```
 
 1. **先看方案。** 助手检查最近 30 天的可见日志和相关规则。查看具体改法可回复“明细 4”。下文用第 4 项举例，请用你自己报告里的编号。
-2. **选定改动。** 回复“执行 4”只选这一项。“全部执行”仅包含本项目明确推荐的自动执行项。全局和共享改动需要逐项确认。MCP 服务或技能即使零调用，也要核对依赖、加载方式和其他项目的使用情况。建议保留或待确认的工具不会批量停用。
+2. **选定改动。** 回复“执行 4”只选这一项。“全部执行”仅包含本项目明确推荐的规则精简、记忆精简和核对通过的 MCP 或技能调整。审批冲突和子代理调整须单独确认。全局和共享改动需要逐项确认。本项目零调用时，助手仍须核对依赖和加载方式。未经授权，其他项目的使用情况记为未知，不能据此停用或迁移。建议保留或待确认的工具不会批量停用。
 3. **决定测什么。** 助手会列出受影响的规则、对应编号和预计新增的会话数。若要比较启动输入，请在写入前从项目根目录新开会话，只发 `只回复 OK。`。收到回复后回到原会话。只关心规则时，可以说“只核对规则，不测启动输入”。
 4. **核对改动。** 助手先固定判据和问题，取得改前结果并备份，再按授权修改。测启动输入时，写入后请用相同入口、目录、模型和客户端版本再开一个会话，发送相同首句。回到原会话说“开好了”。缺样本时显示待复测，条件不一致时只列观测值。
 5. **先处理退步。** 助手用独立会话按原题复测。例如，改前能说出审批人和唯一例外，改后漏掉审批人，即使输入减少也应暂停第 4 项。你可以先要求查看恢复范围，再决定是否[按编号撤销](#撤销和卸载)。
@@ -89,10 +89,10 @@ npx skills add yitong-expj/context-rx -g -a claude-code -a codex
 | Claude Code | `~/.claude/skills/context-rx/` | `<项目>/.claude/skills/context-rx/` |
 | Codex | `~/.agents/skills/context-rx/` | `<项目>/.agents/skills/context-rx/` |
 
-手动安装时，请在空目录中获取你已审核的版本。以下示例使用 41.2。先将完整提交号与可信来源中的记录比对。确认一致后，仅将技能文件复制到上表中的一个空目录，排除 `.git`。已有安装时先备份，避免覆盖受管理的链接。
+手动安装时，请在空目录中获取你已审核的版本。以下示例使用 41.3。先将完整提交号与可信来源中的记录比对。确认一致后，仅将技能文件复制到上表中的一个空目录，排除 `.git`。已有安装时先备份，避免覆盖受管理的链接。
 
 ```bash
-git clone --depth 1 --branch v41.2 https://github.com/yitong-expj/context-rx.git
+git clone --depth 1 --branch v41.3 https://github.com/yitong-expj/context-rx.git
 git -C context-rx rev-parse HEAD
 ```
 
@@ -102,7 +102,7 @@ git -C context-rx rev-parse HEAD
 
 ### 验证安装
 
-1. 在终端运行下面这条命令。装到哪个 Agent，就会打出那一行版本号，例如 `version: "41.2"`：
+1. 在终端运行下面这条命令。装到哪个 Agent，就会打出那一行版本号，例如 `version: "41.3"`：
 
    ```bash
    grep -H 'version:' ~/.claude/skills/context-rx/SKILL.md ~/.agents/skills/context-rx/SKILL.md
@@ -159,8 +159,8 @@ git -C context-rx rev-parse HEAD
 ## 数据和隐私
 
 - 配置检查在本机解析指定来源，只返回工具搜索开关状态或已知 MCP 服务的登记状态。Codex 的 TOML 检查需要 Python 3.11 及以上。无法核实时跳过相关改动，不要粘贴配置原文。
-- Python 脚本在本机读取日志。核对工具使用情况时，可能读取同一助手在其他项目的本机日志。独立问答仍通过你的模型服务处理，会产生额外用量。
-- 报告保存在 `~/.local/state/context-rx/reports/`，备份保存在 `~/.local/state/context-rx/backups/`。请保留 HTML 和配套 JSON。复查另存报告。
+- 脚本在本机读取会话归属信息，默认只统计本项目。直接使用 `usage_report.py --file` 时以指定的 Claude Code 日志为准。只有你明确授权，助手才可用 `--cross-project` 汇总清单中工具在同一助手其他项目的调用次数。报告不列出这些项目的路径。独立问答仍通过你的模型服务处理，会产生额外用量。
+- 报告保存在 `~/.local/state/context-rx/reports/`，备份保存在 `~/.local/state/context-rx/backups/`。请保留 HTML 和配套 JSON。每次都新建这两个文件。任一文件已存在时，脚本停止写入。新建文件权限为 0600，新建报告目录权限为 0700。已有目录权限不变。
 - 报告可能包含项目路径、模型名和规则摘要。备份可能包含原始配置。分享前先检查内容，避免泄露密钥、内部地址或敏感规则。核对问题请使用代号。
 - 助手负责判断回答是否符合原判据，并提供脱敏的任务证据。脚本检查记录和范围，无法独立确认回答含义、授权或证据真伪。
 
@@ -173,7 +173,7 @@ git -C context-rx rev-parse HEAD
 **退回技能版本。** 切换版本不会撤销项目改动。需要按编号恢复时，请先在当前版本处理。
 
 1. 把已安装的目录或链接移到技能目录外备份。
-2. 在空目录运行 `git clone --depth 1 --branch v40.3 https://github.com/yitong-expj/context-rx.git`。
+2. 在空目录运行 `git clone --depth 1 --branch v41.2 https://github.com/yitong-expj/context-rx.git`。
 3. 按[手动安装步骤](#安装)处理克隆目录，复制到原安装位置。
 4. 新开会话，核对版本。
 
